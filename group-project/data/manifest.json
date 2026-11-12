@@ -1,0 +1,300 @@
+{
+  "dataset": "DIB General Ledger Data (Gronewald, Stephan, Rombach, Fettke 2026), CC BY 4.0",
+  "doi": "10.5281/zenodo.22014653",
+  "generator_notebook": {
+    "path": "raw/synthetic_data_4203.ipynb",
+    "sha256": "d7dd44f2faa6e04a0c58ec8a518a812af8a4e6fc8f9c9e6dc1202987826b127c"
+  },
+  "environment": {
+    "python": "3.9.13",
+    "pandas": "1.4.3",
+    "numpy": "1.23.1",
+    "pyarrow": "21.0.0"
+  },
+  "jet_rules": {
+    "J1_high_amount": "top 1,000 entries per fiscal year by largest line amount; ties at the cut included",
+    "J2_high_cash": "a line on cash account 1000 with amount > 1,500",
+    "J3_delayed_10_29d": "entered_date - document_date between 10 and 29 days",
+    "J3_very_delayed_gt29d": "entered_date - document_date above 29 days",
+    "J4_non_working_hours": "entered before 08:00 or at/after 18:00 (hour < 8 or hour > 17)",
+    "J4_weekend": "entered on Saturday or Sunday"
+  },
+  "markings": {
+    "0": "normal",
+    "1": "high amount, cash instead of bank/receivables, unusual user (Max)",
+    "2": "high cash disbursement, unusual user (Fred)",
+    "3": "delayed entry 10-29 days, unusual user (Fred)",
+    "4": "very delayed entry >29 days, unusual user (David)",
+    "5": "non-working hours, unusual user (Max)",
+    "6": "weekend entry, unusual user (Fred)",
+    "7": "shadow bank account (1200 instead of 1100)",
+    "8": "cross-linked clearing (ref_id points to wrong category)"
+  },
+  "sample_main": {
+    "design": "all anomalous JET candidates + simple random sample of normal JET candidates",
+    "n_normal": 1200,
+    "seed": 6220
+  },
+  "split_strategy": "independent generator seeds (proposal 3.1 primary plan); time-based fallback not needed",
+  "ledgers": {
+    "A": {
+      "seed": 42,
+      "role": "failure discovery and harness evolution (Critic sees labels)",
+      "source": "raw/journal_entries_4203.csv",
+      "source_sha256": "ec7a9424645ec2446387aa994486844dfb13b11762a5a8c488964b5850ae0da3",
+      "stats": {
+        "entries": 102429,
+        "lines": 256232,
+        "lines_per_entry": "2-4",
+        "entered_range": "2023-01-02 to 2024-12-31",
+        "anomalies": 850,
+        "j1_tie_extra_entries": 209,
+        "candidates": 24329,
+        "candidate_anomalies": 798,
+        "candidate_prevalence": 0.03280036170824942,
+        "sample_main": {
+          "cases": 1998,
+          "anomalies": 798,
+          "normals": 1200,
+          "normal_pool": 23531,
+          "normal_weight": 19.609166666666667
+        },
+        "leak_linked_user_mismatch": {
+          "candidates_flagged": 1034,
+          "precision_in_candidates": 0.6866537717601547,
+          "recall_in_candidates": 0.8897243107769424
+        },
+        "forward_refs_by_marking": {
+          "0": 21,
+          "8": 13
+        },
+        "leak_account_1200": {
+          "entries": 60,
+          "of_which_marking_7": 60
+        }
+      },
+      "outputs": {
+        "runtime_ledger": {
+          "path": "runtime/A/ledger.parquet",
+          "rows": 256232,
+          "sha256": "2f48d3fb1282e81e0ea1e4ff8c84af0fa8433344fa2220da3df17bf38bdcdbb2"
+        },
+        "candidates": {
+          "path": "cases/A/candidates.parquet",
+          "rows": 24329,
+          "sha256": "0a34501bdba7424a992d0aa886c7b7f46c4104047255e5ddd69668b4e0bc0de7"
+        },
+        "sample_main": {
+          "path": "cases/A/sample_main.parquet",
+          "rows": 1998,
+          "sha256": "58db90321dfaeba164af75b157a9a43b9059b98effbc8d39d3ce7111d5e78012"
+        },
+        "labels": {
+          "path": "heldout/A/labels.parquet",
+          "rows": 102429,
+          "sha256": "6dd52aa4275a3ec0f1b99575d5132a2561e5657f111ceb59337c1033779eaa80"
+        },
+        "sample_design": {
+          "path": "heldout/A/sample_design.parquet",
+          "rows": 1998,
+          "sha256": "933764bb81801d40b47a7f2d0808ca42b38d889f618409e9bc218f8ed4b06bb8"
+        }
+      }
+    },
+    "B": {
+      "seed": 1001,
+      "role": "patch validation (both gates)",
+      "source": "generated/journal_entries_final_2026_scope_1001.csv",
+      "source_sha256": "397f384e492ddf88742eaf037292ff3c1d7e0451d78a1a48a3fbfe880d5e4899",
+      "stats": {
+        "entries": 102437,
+        "lines": 256248,
+        "lines_per_entry": "2-4",
+        "entered_range": "2023-01-02 to 2024-12-31",
+        "anomalies": 850,
+        "j1_tie_extra_entries": 177,
+        "candidates": 24157,
+        "candidate_anomalies": 802,
+        "candidate_prevalence": 0.033199486691228214,
+        "sample_main": {
+          "cases": 2002,
+          "anomalies": 802,
+          "normals": 1200,
+          "normal_pool": 23355,
+          "normal_weight": 19.4625
+        },
+        "leak_linked_user_mismatch": {
+          "candidates_flagged": 1060,
+          "precision_in_candidates": 0.6783018867924528,
+          "recall_in_candidates": 0.8965087281795511
+        },
+        "forward_refs_by_marking": {
+          "0": 21,
+          "8": 8
+        },
+        "leak_account_1200": {
+          "entries": 60,
+          "of_which_marking_7": 60
+        }
+      },
+      "outputs": {
+        "runtime_ledger": {
+          "path": "runtime/B/ledger.parquet",
+          "rows": 256248,
+          "sha256": "1e3687d1952a5280cea62847f67a41ec69e80f65f4131968431e3f818d2ec865"
+        },
+        "candidates": {
+          "path": "cases/B/candidates.parquet",
+          "rows": 24157,
+          "sha256": "048c353a8cf753a3c9499d7bc03eaf45c8074e1d8844cceb7d05ac98ed47515a"
+        },
+        "sample_main": {
+          "path": "cases/B/sample_main.parquet",
+          "rows": 2002,
+          "sha256": "64170b855b9366064c732259b745ca5c4835655adeefb01912143547d6cebf32"
+        },
+        "labels": {
+          "path": "heldout/B/labels.parquet",
+          "rows": 102437,
+          "sha256": "df83d1df807ef55dec6bce53194d60f87c9ed100383c942b2984b5cff4bfdb2b"
+        },
+        "sample_design": {
+          "path": "heldout/B/sample_design.parquet",
+          "rows": 2002,
+          "sha256": "e72e8d5e63872e8682dec914f5bc06a4ec6d98c78f2fcbc9f332abcb4e173638"
+        }
+      }
+    },
+    "C": {
+      "seed": 2002,
+      "role": "confirmation of gate disagreements only; never changes a decision",
+      "source": "generated/journal_entries_final_2026_scope_2002.csv",
+      "source_sha256": "568c218047bd3d818024d86055faf6b993b8676d57704f2831463f7ab07284b9",
+      "stats": {
+        "entries": 102413,
+        "lines": 256200,
+        "lines_per_entry": "2-4",
+        "entered_range": "2023-01-02 to 2024-12-31",
+        "anomalies": 850,
+        "j1_tie_extra_entries": 103,
+        "candidates": 24184,
+        "candidate_anomalies": 800,
+        "candidate_prevalence": 0.033079722130334104,
+        "sample_main": {
+          "cases": 2000,
+          "anomalies": 800,
+          "normals": 1200,
+          "normal_pool": 23384,
+          "normal_weight": 19.486666666666668
+        },
+        "leak_linked_user_mismatch": {
+          "candidates_flagged": 1028,
+          "precision_in_candidates": 0.6828793774319066,
+          "recall_in_candidates": 0.8775
+        },
+        "forward_refs_by_marking": {
+          "0": 17,
+          "8": 12
+        },
+        "leak_account_1200": {
+          "entries": 60,
+          "of_which_marking_7": 60
+        }
+      },
+      "outputs": {
+        "runtime_ledger": {
+          "path": "runtime/C/ledger.parquet",
+          "rows": 256200,
+          "sha256": "884e607975f6743f771b09e5f287483553cedf847302f5b2fc048afc79eb393f"
+        },
+        "candidates": {
+          "path": "cases/C/candidates.parquet",
+          "rows": 24184,
+          "sha256": "66445ece5b19f4b6b8796eb0d1bbfbf084d2cd07a8878b1cdd6c8dbc2bb3939d"
+        },
+        "sample_main": {
+          "path": "cases/C/sample_main.parquet",
+          "rows": 2000,
+          "sha256": "052ef3b1dfaac45cb2a32e5bb710019f430ee0f3bf2508b7c4ebcc33faa5d25f"
+        },
+        "labels": {
+          "path": "heldout/C/labels.parquet",
+          "rows": 102413,
+          "sha256": "b020e000174470cd81105de352bb00a8369cb3ddcb02fb4a189504c215d3cfba"
+        },
+        "sample_design": {
+          "path": "heldout/C/sample_design.parquet",
+          "rows": 2000,
+          "sha256": "d4066e661edb88ffd257603b1bba4e9c314ebc5a392bf66406ab7ec4cb8e2f54"
+        }
+      }
+    },
+    "D": {
+      "seed": 3003,
+      "role": "untouched final test, evaluated once",
+      "source": "generated/journal_entries_final_2026_scope_3003.csv",
+      "source_sha256": "c50de358e7e26a29a5c185ab117842c7a93f746a1e76dd1103e7cde58f99883c",
+      "stats": {
+        "entries": 102413,
+        "lines": 256200,
+        "lines_per_entry": "2-4",
+        "entered_range": "2023-01-02 to 2024-12-31",
+        "anomalies": 850,
+        "j1_tie_extra_entries": 96,
+        "candidates": 24454,
+        "candidate_anomalies": 803,
+        "candidate_prevalence": 0.0328371636542079,
+        "sample_main": {
+          "cases": 2003,
+          "anomalies": 803,
+          "normals": 1200,
+          "normal_pool": 23651,
+          "normal_weight": 19.70916666666667
+        },
+        "leak_linked_user_mismatch": {
+          "candidates_flagged": 1046,
+          "precision_in_candidates": 0.6864244741873805,
+          "recall_in_candidates": 0.8941469489414695
+        },
+        "forward_refs_by_marking": {
+          "0": 24,
+          "8": 13
+        },
+        "leak_account_1200": {
+          "entries": 60,
+          "of_which_marking_7": 60
+        }
+      },
+      "outputs": {
+        "runtime_ledger": {
+          "path": "runtime/D/ledger.parquet",
+          "rows": 256200,
+          "sha256": "c77cddde92a4574f8afdc2e3834cf994b5476fb9d95f1549d25896081242774c"
+        },
+        "candidates": {
+          "path": "cases/D/candidates.parquet",
+          "rows": 24454,
+          "sha256": "480012f4826e929809e565c472279ce76535402c8b62ea6d299a43990c678f95"
+        },
+        "sample_main": {
+          "path": "cases/D/sample_main.parquet",
+          "rows": 2003,
+          "sha256": "54dfd4d7b9d79e0ecc09a170cc8992b87d41241a71047fbf54343c3b1489fbce"
+        },
+        "labels": {
+          "path": "heldout/D/labels.parquet",
+          "rows": 102413,
+          "sha256": "e293a32e02efe19710bfc5641ab1b6c51c121b844dc74287053531c64569ac30"
+        },
+        "sample_design": {
+          "path": "heldout/D/sample_design.parquet",
+          "rows": 2003,
+          "sha256": "914cdd1092f102a0d0f14960b18add2087e7f9db41dad4ab3fea9208402a0065"
+        }
+      }
+    }
+  },
+  "seed42_regeneration_diff_lines": {
+    "top_n": 214
+  }
+}
