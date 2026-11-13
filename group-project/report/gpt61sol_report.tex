@@ -1,0 +1,208 @@
+\documentclass[10pt]{article}
+\usepackage[margin=1.7cm,top=1.5cm,bottom=1.6cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[font=small,labelfont=bf,skip=3pt]{caption}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=1.2em}
+\usepackage{titlesec}
+\titlespacing*{\section}{0pt}{6pt}{3pt}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.4em}{}
+\usepackage[colorlinks=true,linkcolor=black,urlcolor=blue!50!black,citecolor=black]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\setlength{\textfloatsep}{6pt}
+\setlength{\floatsep}{6pt}
+\setlength{\intextsep}{6pt}
+
+\definecolor{gpt}{HTML}{2A78D6}
+\definecolor{gbm}{HTML}{BFBDB5}
+\definecolor{hold}{HTML}{E34948}
+\tikzset{box/.style={draw,rounded corners=2pt,align=center,font=\scriptsize,inner sep=3pt,minimum height=1.05cm,fill=#1},
+         box/.default=white, ar/.style={-{Stealth[length=4pt]},semithick}}
+
+\begin{document}
+
+\begin{center}
+{\Large\bfseries JET-Triage Benchmark and a Zero-Shot \texttt{gpt-6.1-sol} Baseline}\\[2pt]
+{\small CS 6220 Group 12 project note \quad$\cdot$\quad October 9, 2026}
+\end{center}
+
+\section{What the benchmark is}
+
+Auditors run \emph{journal-entry tests} (JETs), rules that flag ledger entries for review. The rules are cheap, but most flagged entries are legitimate. The benchmark task is \textbf{triage}: for each JET-flagged entry, an agent investigates the ledger with read-only tools and returns \texttt{audit\_exception} or \texttt{false\_alarm}, citing evidence. Ground truth comes from the labelled synthetic general ledger of Gronewald et al.\ (2026; \emph{Data in Brief} 69:113257; Zenodo \href{https://doi.org/10.5281/zenodo.22014653}{10.5281/zenodo.22014653}). It simulates a garden-tool trading company over fiscal years 2023--24.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=0.3cm, every node/.append style={text width=1.95cm}]
+\node[box=blue!6] (gen) {Generator notebook (Zenodo), seed only};
+\node[box=blue!6,right=of gen] (led) {Ledgers A/B/C/D, seeds 42, 1001, 2002, 3003};
+\node[box=blue!6,right=of led] (inj) {$\approx$102k entries; 850 injected anomalies (M1--M8)};
+\node[box=orange!10,right=of inj] (jet) {6 JET rules $\to$ $\approx$24.2k cases, 3.3\% anomalous};
+\node[box=orange!10,right=of jet] (smp) {Frozen sample: all $\approx$800 anomalies + 1,200 normals};
+\node[box=green!8,right=of smp] (ag) {Agent + 5 tools (read-only, as-of)};
+\node[box=green!8,right=of ag] (sc) {Scorer, prevalence-weighted};
+\foreach \a/\b in {gen/led,led/inj,inj/jet,jet/smp,smp/ag,ag/sc} \draw[ar] (\a) -- (\b);
+\node[box=gray!8,anchor=north east,text width=7.6cm,minimum height=0.7cm] (rt) at ($(ag.south east)+(0,-0.35)$)
+  {Runtime ledger: raw columns, opaque ids \texttt{JE-B-012345}; no labels, no generator flags, no other entry's user};
+\node[box=hold!10,anchor=north,minimum height=0.7cm] (lab) at ($(sc.south)+(0,-0.35)$) {Held-out labels (scorer only)};
+\draw[ar] (ag.south |- rt.north) -- (ag.south);
+\draw[ar,hold] (lab) -- (sc);
+\end{tikzpicture}
+\caption{Benchmark construction. The four ledgers are i.i.d.\ draws from the same generator: A = development, B = validation (used here), C = confirmation only, D = untouched test.}
+\end{figure}
+
+\begin{table}[h]
+\centering\footnotesize
+\begin{tabularx}{\textwidth}{@{}l >{\raggedright\arraybackslash}X l r r@{}}
+\toprule
+Type & Injection (applied to an existing, otherwise normal entry) & Reassigned user & $n$/ledger & In JET cases (B) \\
+\midrule
+M1 high amount & One of the 1,000 largest entries/year; credit line switched to Cash (1000) & Max & 120 & 100\% \\
+M2 high cash & Cash line $>$\,\texteuro1,500 originally entered by Bob or Charlie & Fred & 60 & 100\% \\
+M3 delayed & Entered 10--29 days after document date (weekday, office hours) & Fred & 120 & 100\% \\
+M4 very delayed & Entered $>$29 days after document date (weekday, office hours) & David & 120 & 100\% \\
+M5 off-hours & Entered before 08:00 or after 17:59 & Max & 100 & 100\% \\
+M6 weekend & Among the 1,000 largest weekend cash/bank entries & Fred & 250 & 100\% \\
+M7 shadow bank & Bank credit (1100) moved to account 1200, used by no normal entry & unchanged & 60 & 45\% \\
+M8 cross-link & Payment re-referenced to an invoice of the wrong type (purchase$\leftrightarrow$sale) & unchanged & 20 & 25\% \\
+\bottomrule
+\end{tabularx}
+\caption{Anomaly types. Many \emph{legitimate} entries are weekend, off-hours or late too: streams f--i (users Bob, Charlie, Fred) are generated with 5\% weekend, 5\% off-hours and 10--20\% delayed timestamps. ``Unusual user'' therefore means unusual \emph{in context}, not a forbidden user.}
+\end{table}
+
+\textbf{Validity checks.}
+\begin{itemize}
+\item \textbf{Reproducibility:} rerunning seed 42 reproduces the published file in every raw and label column. All ledgers are balanced to the cent, every reference resolves, and the injection budget is exact.
+\item \textbf{Leak control:} a payment keeps its invoice's user and the injection rewrites one side only. On ledger B's JET cases, ``linked entry has a different user'' alone gives 68\% precision at 89\% recall. Tools therefore never reveal another entry's user, and generator ids, which encode the transaction stream, are replaced.
+\end{itemize}
+
+\section{Methodology: testing \texttt{gpt-6.1-sol}}
+
+\begin{minipage}[t]{0.5\textwidth}\vspace{0pt}
+\centering
+\begin{tikzpicture}[node distance=0.35cm]
+\node[box=gray!8,text width=2.05cm] (d) {Case dossier EV-0: entry lines, user, delay, JET rules hit};
+\node[box=green!8,right=of d,text width=1.75cm] (m) {\texttt{gpt-6.1-sol} Responses API, v2, medium};
+\node[box=blue!6,right=of m,text width=2.05cm] (f) {Finding (strict JSON): verdict, risk, conf., claims$\to$EV-id};
+\node[box=gray!8,below=0.45cm of m,text width=4.3cm,align=left] (t) {\texttt{user\_profile}, \texttt{account\_profile}, \texttt{user\_account\_frequency}, \texttt{amount\_percentile}, \texttt{related\_entries} {\tiny(as-of case time; each result = EV-$k$)}};
+\draw[ar] (d) -- (m); \draw[ar] (m) -- (f);
+\draw[ar] ([xshift=-5pt]m.south) -- node[left,font=\tiny]{calls} ([xshift=-5pt]t.north);
+\draw[ar] ([xshift=5pt]t.north) -- node[right,font=\tiny]{EV-$k$} ([xshift=5pt]m.south);
+\end{tikzpicture}
+\captionof{figure}{Investigator loop. At most 8 turns; parallel tool calls allowed. A tool call takes about 5\,ms (pandas).}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\textwidth}\vspace{0pt}
+\centering\footnotesize
+\begin{tabular}{@{}l l r l@{}}
+\toprule
+Stage & Ledger & Cases & Config \\
+\midrule
+Pilot & B & 6 & v1, medium \\
+Prompt dev & A & $3\times40$ & v1-med, v2-med, v2-high \\
+\textbf{Validation} & \textbf{B} & \textbf{2,002} & \textbf{v2, medium (frozen)} \\
+Effort ablation & B & 300 & v2, xhigh \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Protocol. The prompt was chosen on A only; D was never used. Flex tier; total spend about \$19.90.}
+\end{minipage}
+
+\begin{itemize}
+\item \textbf{Prompts.} v1 states the task. v2 adds a generic audit procedure that names no anomaly type: compare the user's rate with peers' rates; a few precedents may themselves be exceptions; check related entries for consistency.
+\item \textbf{Sample and weights.} The frozen B sample holds all 802 anomalous cases plus 1,200 random normal cases. Each normal case stands for $w=23{,}355/1{,}200\approx19.5$ real ones.
+\item \textbf{Metrics.} Within-case recall $=TP/802$ is exact. Natural-prevalence precision $=TP/(TP+w\,FP)$. Review burden is cases flagged per 1,000 JET cases. Every claim's value must appear in the evidence it cites (traceability).
+\item \textbf{Reference baseline.} Gradient boosting trained on all of A's labelled cases using single-entry features, scored on all of B (threshold 0.5).
+\end{itemize}
+
+\section{Performance and analysis}
+
+\begin{table}[h]
+\centering\footnotesize
+\begin{tabular}{@{}l c c c c c@{}}
+\toprule
+System (ledger B) & Recall (JET cases) & Recall (all 850) & FPR & Precision (natural) & Review/1k \\
+\midrule
+JET rules alone & 1.000 & 0.944 & 1.000 & 0.033 & 1000 \\
+\textbf{gpt-6.1-sol, zero-shot} & \textbf{0.485} {\scriptsize[.45,.52]} & 0.458 & 0.183 {\scriptsize[.16,.21]} & \textbf{0.084} {\scriptsize[.074,.096]} & 193 \\
+Supervised GBM, entry features & 0.777 & 0.733 & 0.007 & 0.788 & 33 \\
+\quad + linked-user leak (not allowed) & 0.935 & 0.882 & 0.001 & 0.960 & 32 \\
+\bottomrule
+\end{tabular}
+\caption{Headline results, with 95\% CIs (Wilson for rates, bootstrap for precision). End-to-end recall counts all 850 anomalies, including M7/M8 entries that no JET flags. The model cuts review load 5$\times$ but finds under half the anomalies.}
+\end{table}
+
+\begin{minipage}[t]{0.5\textwidth}\vspace{0pt}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ybar, width=\linewidth, height=4.1cm, bar width=5pt, ymin=0, ymax=1.08,
+  symbolic x coords={M1,M2,M3,M4,M5,M6,M7,M8}, xtick=data, ytick={0,0.5,1},
+  tick label style={font=\scriptsize}, ylabel={recall}, ylabel style={font=\scriptsize,yshift=-4pt},
+  legend style={font=\tiny,at={(0.5,1.03)},anchor=south,legend columns=2,draw=none},
+  enlarge x limits=0.08, ymajorgrids, grid style={gray!20}, axis line style={gray!60}]
+\addplot[fill=gpt,draw=none] coordinates {(M1,0.57)(M2,0.15)(M3,0.22)(M4,1.00)(M5,1.00)(M6,0.16)(M7,0.81)(M8,1.00)};
+\addplot[fill=gbm,draw=none] coordinates {(M1,1.00)(M2,0.35)(M3,0.13)(M4,0.95)(M5,1.00)(M6,0.90)(M7,0.96)(M8,0.00)};
+\legend{gpt-6.1-sol (zero-shot), supervised GBM}
+\end{axis}
+\end{tikzpicture}
+\captionof{figure}{Recall by anomaly type on B ($n$ = 120, 60, 120, 120, 100, 250, 27, 5). GBM at threshold 0.5: precision 0.79, recall 0.78.}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\textwidth}\vspace{0pt}
+\centering\footnotesize
+\begin{tabular}{@{}l c c c c c@{}}
+\toprule
+Setting & $n$ & Recall & Prec. & Reas.\ tok & s (p50) \\
+\midrule
+v1, medium (A) & 40 & 0.18 & 0.033 & 38 & 9 \\
+v2, medium (A) & 40 & 0.65 & 0.11 & 53 & 14 \\
+v2, high (A) & 40 & 0.65 & 0.09 & 397 & 22 \\
+\midrule
+v2, medium (B) & 300 & 0.47 & 0.096 & 38 & 13 \\
+v2, xhigh (B) & 300 & 0.49 & 0.096 & 1,067 & 30 \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Prompt and effort ablations. The procedure in the prompt matters; reasoning effort does not. xhigh uses 28$\times$ the tokens for +0.02 recall at \$0.014 vs \$0.008 per case.}
+\end{minipage}
+
+\begin{table}[h]
+\centering\footnotesize
+\begin{tabular}{@{}l l r c c c c c@{}}
+\toprule
+JET rule (ledger B) & Flags an entry if \dots & Population & Base prec. & Recall & FPR & Prec. & Lift \\
+\midrule
+J1 high amount & among 1,000 largest/year & 2,177 & 0.092 & 0.43 & 0.11 & 0.292 & \textbf{3.2$\times$} \\
+J2 high cash & cash line $>$\,\texteuro1,500 & 422 & 0.448 & 0.42 & 0.20 & 0.629 & 1.4$\times$ \\
+J3 delayed & entered 10--29 d late & 7,249 & 0.025 & 0.36 & 0.32 & 0.028 & 1.1$\times$ \\
+J3 very delayed & entered $>$29 d late & 798 & 0.158 & 1.00 & 0.80 & 0.190 & 1.2$\times$ \\
+J4 off-hours & before 08:00 / after 17:59 & 819 & 0.129 & 1.00 & 0.90 & 0.142 & 1.1$\times$ \\
+J4 weekend & Saturday or Sunday & 15,739 & 0.021 & 0.24 & 0.13 & 0.038 & \textbf{1.8$\times$} \\
+\bottomrule
+\end{tabular}
+\caption{Discrimination \emph{within} each rule's population. Lift = model precision / rule base precision. Perfect recall on M4/M5 comes from flagging 80--90\% of all very-delayed and off-hours entries, so it repeats the rule rather than detecting anything.}
+\end{table}
+
+\textbf{Analysis.}
+\begin{itemize}
+\item \textbf{Single explicit signals are found.} An unused account (M7, 0.81), mismatched linked entries (M8, and 67 of the 68 M1 hits), and large amounts (J1 lift 3.2$\times$). Timing ``wins'' (M4, M5) are rule echoes: lift is only 1.1--1.2$\times$.
+\item \textbf{Context-dependent users are missed.} M2, M3 and M6 (430 of 802 anomalies) were mostly labelled \texttt{risk\_type: none}: 51/60, 94/120 and 211/250. Misses are over-confident (mean 0.97, vs 0.89 on hits).
+\item \textbf{False positives (219/1,200)} are timing (114) or linkage (105) arguments. They include hard negatives: a normal payment linked to an M5 entry inherits its off-hours timestamp.
+\item \textbf{The gap is learnable.} Single-entry supervised features reach M6 0.90 vs 0.16 and M1 1.00 vs 0.57, at 9$\times$ the precision. M3 is hard for both (0.13 and 0.22), so its headroom without the leak is small.
+\item \textbf{Cost.} The 2,002 B cases cost \$14.85 (\$0.0074/case); 2.2 turns per case; p50 16\,s; 0 of 22,907 claims untraceable.
+\end{itemize}
+
+\section{Conclusion}
+\begin{itemize}
+\item \textbf{The benchmark is usable and not saturated.} It is reproducible and leak-controlled, with independent seeds. Ceilings: supervised 0.79 precision at 0.78 recall; zero-shot SOTA 0.084 at 0.485.
+\item \textbf{gpt-6.1-sol helps but does not audit.} It cuts review load 5$\times$ (1,000$\to$193 per 1k) and gets 2.5$\times$ JET precision. Most of its timing ``detection'' repeats the rules, and it rarely recognises a user acting out of context.
+\item \textbf{More thinking is not the lever.} xhigh adds nothing. The levers are evidence and procedure, i.e.\ \textbf{harness evolution}, which targets M6/M1/M2 and timing false positives, and \textbf{supervised adaptation} (SFT of Qwen3-30B-A3B on ledger A, running on megatrain-next, scored on the same 2,002 B cases).
+\item \textbf{Caveats.} One synthetic generator, so B--D measure in-distribution generalisation. The prompt was chosen on 40 A cases. Subtype $n$ is small for M7/M8.
+\end{itemize}
+
+\end{document}

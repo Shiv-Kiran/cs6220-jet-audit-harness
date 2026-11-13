@@ -1,0 +1,143 @@
+\documentclass[10pt]{article}
+\usepackage[margin=1.7cm,top=1.5cm,bottom=1.6cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[font=small,labelfont=bf,skip=3pt]{caption}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=1.2em}
+\usepackage{titlesec}
+\titlespacing*{\section}{0pt}{6pt}{3pt}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.4em}{}
+\usepackage[colorlinks=true,linkcolor=black,urlcolor=blue!50!black,citecolor=black]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\setlength{\textfloatsep}{6pt}
+\setlength{\floatsep}{6pt}
+\setlength{\intextsep}{6pt}
+
+\definecolor{gpt}{HTML}{2A78D6}
+\definecolor{gem}{HTML}{E8A33D}
+
+\begin{document}
+
+\begin{center}
+{\Large\bfseries \texttt{gemini-3.8-flash} on the JET-Triage Benchmark:\\[1pt] a Paired Comparison with \texttt{gpt-6.1-sol}}\\[3pt]
+{\small CS 6220 Group 12 project note \quad$\cdot$\quad October 9, 2026 \quad$\cdot$\quad companion to the \texttt{gpt-6.1-sol} baseline note}
+\end{center}
+
+\section{Setup: same benchmark, same harness, different model}
+
+The task, ledgers, JET candidates, frozen samples and scorer are those of the \texttt{gpt-6.1-sol} note. Each JET-flagged entry is triaged as \texttt{audit\_exception} or \texttt{false\_alarm}, using five read-only, as-of, leak-closed tools; every claim must cite an evidence id. \texttt{agent/probe\_gemini.py} imports the ledger, tools, v1/v2 prompts, strict finding schema and 8-turn cap from \texttt{probe.py}. Only the API layer changes: Gemini \texttt{generateContent}, Flex tier, \texttt{thinkingLevel} medium (3.8 Flash's default, matching GPT's medium effort).
+
+\begin{minipage}[t]{0.47\textwidth}\vspace{0pt}
+\centering\footnotesize
+\begin{tabular}{@{}l l r l@{}}
+\toprule
+Stage & Ledger & Cases & Config \\
+\midrule
+Pilot & B & 6 & v2, medium \\
+Prompt dev & A & $3\times40$ & v1-med, v2-med, v2-high \\
+\textbf{Validation} & \textbf{B} & \textbf{1,632} & \textbf{v2, medium (frozen)} \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Protocol. B keeps GPT's frozen v2-medium config, so the model is the only variable. D was never used.}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.5\textwidth}\vspace{0pt}
+\begin{itemize}
+\item \textbf{Incomplete B.} The run stopped at 1,632 cases (634 anomalies, 998 normals). The key hit Gemini's paid-tier cap of 10,000 requests per model per day. The missing cases are the tail of the random \texttt{case\_order} plus 41 Flex timeouts.
+\item \textbf{Paired scoring.} All comparisons use GPT's verdicts on the \emph{same} 1,632 cases, reweighted to natural prevalence as in the baseline note ($w_{\mathrm{normal}}=23.4$ here).
+\end{itemize}
+\end{minipage}
+
+\section{Results}
+
+\begin{table}[h]
+\centering\footnotesize
+\begin{tabular}{@{}l c c c c c c@{}}
+\toprule
+Same 1,632 B cases & Recall & FPR & Precision (natural) & Review/1k & \$/case & p50 / p95 latency \\
+\midrule
+JET rules alone & 1.000 & 1.000 & 0.033 & 1000 & -- & -- \\
+\texttt{gpt-6.1-sol}, v2-medium & \textbf{0.487} {\scriptsize[.45,.53]} & 0.184 {\scriptsize[.16,.21]} & 0.083 {\scriptsize[.072,.095]} & 194 & 0.0074 & 15\,s / 29\,s \\
+\texttt{gemini-3.8-flash}, v2-medium & 0.148 {\scriptsize[.12,.18]} & \textbf{0.052} {\scriptsize[.04,.07]} & 0.089 {\scriptsize[.067,.120]} & \textbf{55} & 0.0063 & 85\,s / 346\,s \\
+\quad GPT's 146 most confident flags & 0.206 & -- & \textbf{0.312} & 55 & -- & -- \\
+\bottomrule
+\end{tabular}
+\caption{Headline, with 95\% CIs (Wilson for rates, bootstrap for precision). Gemini flags 3.4$\times$ fewer cases at the same precision. At Gemini's flag count, GPT's top-confidence flags reach 3.5$\times$ its precision, so Gemini is not a better-calibrated, stricter GPT.}
+\end{table}
+
+\begin{minipage}[t]{0.5\textwidth}\vspace{0pt}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ybar, width=\linewidth, height=4.1cm, bar width=5pt, ymin=0, ymax=1.08,
+  symbolic x coords={M1,M2,M3,M4,M5,M6,M7,M8}, xtick=data, ytick={0,0.5,1},
+  tick label style={font=\scriptsize}, ylabel={recall}, ylabel style={font=\scriptsize,yshift=-4pt},
+  legend style={font=\tiny,at={(0.5,1.03)},anchor=south,legend columns=2,draw=none},
+  enlarge x limits=0.08, ymajorgrids, grid style={gray!20}, axis line style={gray!60}]
+\addplot[fill=gpt,draw=none] coordinates {(M1,0.60)(M2,0.13)(M3,0.21)(M4,1.00)(M5,1.00)(M6,0.16)(M7,0.80)(M8,1.00)};
+\addplot[fill=gem,draw=none] coordinates {(M1,0.60)(M2,0.11)(M3,0.09)(M4,0.06)(M5,0.12)(M6,0.05)(M7,0.05)(M8,1.00)};
+\legend{gpt-6.1-sol, gemini-3.8-flash}
+\end{axis}
+\end{tikzpicture}
+\captionof{figure}{Recall by anomaly type on the same cases ($n$ = 84, 38, 101, 103, 76, 207, 20, 5).}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\textwidth}\vspace{0pt}
+\centering\footnotesize
+\begin{tabular}{@{}l c c c c c@{}}
+\toprule
+Ledger A ($n$=40) & Recall & FPR & Prec. & Think & s (p50) \\
+\midrule
+GPT v2, medium & 0.65 & 0.17 & 0.11 & 53 & 14 \\
+\midrule
+Gemini v1, medium & 0.12 & 0.04 & 0.084 & 1,221 & 37 \\
+Gemini v2, medium & 0.12 & 0.17 & 0.022 & 1,688 & 69 \\
+Gemini v2, high & 0.24 & 0.13 & 0.058 & 4,990 & 100 \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Prompt and thinking ablations on dev ledger A (17 anomalies). The audit procedure (v2) that took GPT's recall from 0.18 to 0.65 adds false positives for Gemini but no recall. High thinking finds 4 instead of 2 anomalies, a difference too small to read much into.}
+\end{minipage}
+
+\begin{table}[h]
+\centering\footnotesize
+\begin{tabular}{@{}l l r r c c c c@{}}
+\toprule
+& & \multicolumn{2}{c}{In sample} & \multicolumn{2}{c}{\texttt{gpt-6.1-sol}} & \multicolumn{2}{c}{\texttt{gemini-3.8-flash}} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(l){7-8}
+JET rule (ledger B) & Flags an entry if \dots & anom. & norm. & Recall & FPR & Recall & FPR \\
+\midrule
+J1 high amount & among 1,000 largest/year & 147 & 84 & 0.45 & 0.12 & 0.37 & 0.04 \\
+J2 high cash & cash line $>$\,\texteuro1,500 & 131 & 8 & 0.44 & 0.13 & 0.42 & 0.13 \\
+J3 delayed & entered 10--29 d late & 151 & 293 & 0.34 & 0.30 & 0.15 & 0.14 \\
+J3 very delayed & entered $>$29 d late & 108 & 27 & 1.00 & 0.81 & 0.08 & 0.00 \\
+J4 off-hours & before 08:00 / after 17:59 & 82 & 33 & 1.00 & 0.88 & 0.12 & 0.06 \\
+J4 weekend & Saturday or Sunday & 270 & 669 & 0.24 & 0.13 & 0.07 & 0.04 \\
+\bottomrule
+\end{tabular}
+\caption{Discrimination within each rule's population. GPT's perfect timing recall is a rule echo: it flags 81--88\% of all very-delayed and off-hours normals too. Gemini does the opposite and clears almost every timing case, anomalous or not. Neither model separates timing anomalies from legitimate late or off-hours postings.}
+\end{table}
+
+\section{Analysis}
+\begin{itemize}
+\item \textbf{Gemini's flags are a subset of GPT's.} 145 of its 146 flags were also flagged by GPT: 93 of its 94 anomalies and all 52 false positives. The one exception is a true anomaly. Flagging when either model flags gives GPT plus one anomaly, and flagging only when both agree gives Gemini minus one, so a two-model ensemble adds nothing.
+\item \textbf{What it keeps:} explicit linkage evidence. Gemini matches GPT on M1 (0.60) and M8 (1.00), where the linked invoice/payment visibly disagrees. 47 of its 50 M1 hits cite \texttt{linkage}.
+\item \textbf{What it drops:} anything that needs a base rate. In every trace we read, Gemini reads an absolute count as precedent. ``David has 130 entries with delays exceeding 29 days'' is 130 of 16,942 (0.77\%). ``Account 1200 (Bank) is used by all 6 users'' covers 37 lines in the whole ledger, against thousands on account 1100. The v2 prompt explicitly says to compare rates and to treat a handful of precedents with suspicion. GPT follows it (``only 0.77\% of David's entries exceed 29 days''); Gemini does not. That is why M4, M5 and M7 collapse from 0.80--1.00 to 0.05--0.12.
+\item \textbf{Same blind spot as GPT on users in context.} Gemini also misses M2, M3 and M6, mostly with \texttt{risk\_type: none}: 34/38, 92/101 and 197/207. Its misses are just as over-confident (mean 0.97). Its confidence is nearly constant (128 of 146 flags say 0.95), so it cannot rank cases for review.
+\item \textbf{Traceable, but terser.} It cites 4.2 claims per case against GPT's 11.4. A strict substring check reports 3.5\% of Gemini's claims as untraceable. Nearly all of these are artifacts: the API re-sorts the keys of JSON tool results, and Gemini quotes the reordered dict. A check that every number and word appears in the cited evidence leaves 1 of 6,877 untraceable.
+\item \textbf{Cost and latency.} \$0.0063/case at Flex, against \$0.0074 for GPT. That is 1,200 thinking tokens and 4.3 mostly sequential tool turns per case (GPT: 40 and 2.2). Flex queues and occasionally drops requests: p50 85\,s, p95 346\,s. The 10,000-requests/day cap allows about 2,300 cases per day. Spend was about \$11.50 (estimated from usage at 2026 Flex rates).
+\end{itemize}
+
+\section{Conclusion}
+\begin{itemize}
+\item \textbf{\texttt{gemini-3.8-flash} is a weaker zero-shot auditor than \texttt{gpt-6.1-sol} on this benchmark.} It has the same precision (0.089 vs 0.083) at less than a third of the recall (0.148 vs 0.487). At equal review volume, GPT's precision is 3.5$\times$ higher. Its 3.5$\times$ lower review load (55 vs 194 per 1,000) comes from flagging less, not from better triage.
+\item \textbf{The gap is instruction following on quantitative procedure, not evidence.} Both models see identical tool outputs. Gemini ignores the prompt's ``compare rates'' step, and the procedure that drove GPT's improvement does nothing for Gemini on A. For Gemini, harness evolution should precompute rates and peer ratios in the tools themselves, e.g.\ \texttt{share\_of\_user\_entries} and \texttt{rank\_among\_users}, rather than ask the model to derive them.
+\item \textbf{The benchmark separates the models.} The paired difference is large and significant (McNemar $\chi^2=211$ on anomalies), and it is concentrated in the subtypes that need base rates. Neither model touches the user-in-context subtypes (M2/M3/M6), which remain the main headroom.
+\item \textbf{Caveats.} 1,632 of 2,002 B cases. Cases were not chosen by outcome, apart from 41 timeouts, and are scored against the same cases for GPT. The prompt was developed with GPT on A; Gemini v1 has the same recall. The thinking ablation is A-only ($n=40$). The data come from one synthetic generator.
+\end{itemize}
+
+\end{document}
