@@ -1,0 +1,26 @@
+{
+  "audit_jet_train_A_full": {
+    "file_name": "train_A_full.jsonl",
+    "columns": {
+      "prompt": "instruction",
+      "response": "output",
+      "system": "system"
+    }
+  },
+  "audit_jet_train_A_balanced": {
+    "file_name": "train_A_balanced.jsonl",
+    "columns": {
+      "prompt": "instruction",
+      "response": "output",
+      "system": "system"
+    }
+  },
+  "audit_jet_eval_B": {
+    "file_name": "eval_B.jsonl",
+    "columns": {
+      "prompt": "instruction",
+      "response": "output",
+      "system": "system"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+# audit SFT bwd-adam (30-B8), lr 5.0e-05, 507 steps
+model: {name: "/mnt/shared/yuxuan/models/Qwen3-30B-A3B", dtype: "bfloat16", master_dtype: "float32", attn_implementation: "flash_attention_2", experts_implementation: "megatrain_triton", trust_remote_code: true}
+dataset: {name: "audit_jet_train_A_full", dataset_dir: "/mnt/shared/yuxuan/audit-sft-20261008/data", max_seq_len: 1024}
+training: {batch_size: 144, gradient_accumulation_steps: 1, num_steps: 507, learning_rate: 5.0e-05, weight_decay: 0.01, seed: 42, max_grad_norm: .inf}
+optimizer: {type: "deepspeed_adam", adam_schedule: "overlapped", embed_head_adam: "cpu", overlap_boundary: true, gradient_transport: "nccl", beta1: 0.9, beta2: 0.999, eps: 1.0e-08}
+memory: {num_grad_slabs: 12, checkpoint_interval: 1, weight_transport: "sharded", numa_placement: true, layer_buffers: 5, alias_layers: true}
+logging: {log_interval: 1, enable_timing: true}

@@ -1,0 +1,7 @@
+# audit SFT round 2 bwd-muon with the C++ Muon service (30-svc-N7), muon_lr 1.0e-03, embed/head Adam 2e-5, 507 steps
+model: {name: "/mnt/shared/yuxuan/models/Qwen3-30B-A3B", dtype: "bfloat16", master_dtype: "float32", attn_implementation: "flash_attention_2", experts_implementation: "megatrain_triton", trust_remote_code: true}
+dataset: {name: "audit_jet_train_A_full", dataset_dir: "/mnt/shared/yuxuan/audit-sft-20261008/data", max_seq_len: 1024}
+training: {batch_size: 144, gradient_accumulation_steps: 1, num_steps: 507, learning_rate: 2.0e-05, weight_decay: 0.01, seed: 42, max_grad_norm: .inf}
+optimizer: {type: "muon", muon_ownership: "matrix", gradient_transport: "nccl", muon_schedule: "last_microbatch", muon_update_device: "cpu", overlap_boundary: true, embed_head_adam: "gpu", muon_ns_kernel: "triton", muon_cpu_pipeline: "service", muon_lr: 1.0e-03, beta1: 0.9, beta2: 0.999, eps: 1.0e-08}
+memory: {num_grad_slabs: 12, checkpoint_interval: 1, weight_transport: "sharded", numa_placement: true, layer_buffers: 5, alias_layers: true}
+logging: {log_interval: 1, enable_timing: true}

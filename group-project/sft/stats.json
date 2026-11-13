@@ -1,0 +1,29 @@
+{
+  "train_A_full": {
+    "samples": 24329,
+    "tokens_p50": 870,
+    "tokens_p99": 940,
+    "tokens_max": 1014,
+    "over_1024": 0,
+    "over_2048": 0,
+    "anomaly_share": 0.03280036170824942
+  },
+  "train_A_balanced": {
+    "samples": 3192,
+    "tokens_p50": 869,
+    "tokens_p99": 940,
+    "tokens_max": 1014,
+    "over_1024": 0,
+    "over_2048": 0,
+    "anomaly_share": 0.25
+  },
+  "eval_B": {
+    "samples": 2002,
+    "tokens_p50": 868,
+    "tokens_p99": 937,
+    "tokens_max": 1006,
+    "over_1024": 0,
+    "over_2048": 0,
+    "anomaly_share": 0.4005994005994006
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "audit_jet_louo_Fred": {
+    "file_name": "train.jsonl",
+    "columns": {
+      "prompt": "instruction",
+      "response": "output",
+      "system": "system"
+    }
+  }
+}
