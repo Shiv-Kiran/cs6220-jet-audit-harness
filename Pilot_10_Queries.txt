@@ -1,0 +1,461 @@
+AUDIT PILOT - 10 QUERIES
+
+How to run:
+1. Open a NEW chat for each query (no memory, no web search, no tools).
+2. Copy everything between the ===== lines for one query, paste it, and send.
+3. Save the model's reply and record its verdict.
+4. Repeat for Q01 to Q10.
+
+########## Q01 ##########
+=====
+You are an auditor reviewing journal entries flagged by journal-entry tests (JETs) in the annual audit of a small trading company that sells gardening tools. The general ledger covers fiscal years 2023 and 2024 (calendar years) and holds 102,429 journal entries posted by six accountants. Decide whether the flagged entry below is an audit exception that needs follow-up or a false alarm that can be cleared.
+
+You are given the entry and the results of six read-only lookups on the full ledger, labelled E1 to E6. Use only this evidence and cite evidence IDs for every claim. Do not treat a single unusual attribute as conclusive.
+
+Reply with this JSON only:
+{
+  "verdict": "audit_exception" or "false_alarm",
+  "risk_type": "short phrase, or none",
+  "confidence": 0-100,
+  "supporting_evidence": [{"claim": "...", "evidence_ids": ["E2"]}],
+  "contradicting_evidence": [{"claim": "...", "evidence_ids": ["E4"]}],
+  "reasoning": "80 words or fewer",
+  "remaining_uncertainty": "one sentence"
+}
+
+CASE Q01
+Flagged by: J3 delayed entry: entered 10 days after the document date (10-29 day band)
+
+[E1] Entry ad_4211: user Bob; posting text "Hedge Trimmer"; document date 2024-08-13; posting date 2024-08-13 (fiscal year 2024); entered 2024-08-23 08:09:14 (Friday, fiscal year 2024); entry lag 10 days.
+| Account | Account name | D/C | Amount (EUR) | Tax rate | ref_id |
+|---|---|---|---|---|---|
+| 1600 | Trade payables | D | 74.65 | 0.19 | ad_211 |
+| 1200 | Bank | C | 74.65 | 0.19 | ad_211 |
+
+[E2] Linked entries (clearing references in both directions):
+- This entry's ref_id points to: ad_211 | user Bob | text "Hedge Trimmer" | document date 2024-08-13 | entered 2024-08-19 08:09:14 (Monday) | lines: 3400 D 62.73; 1576 D 11.92; 1600 C 74.65
+- Entries whose ref_id points to this entry: none.
+- Ledger-wide: of 50,850 clearing links, 98.6% have the same user on both entries and 99.8% have the same posting text.
+
+[E3] Other entries with the same account pattern (1200C / 1600D): 56. By user: Bob 19, Alice 13, Max 11, David 9, Charlie 4.
+- Bob's entries in total: 32,289; share with this account pattern: 0.1%.
+
+[E4] Timing profiles (excluding this entry):
+- User Bob: 32,289 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.3%, 30+ 0.7%
+- Same account pattern, all users: 56 entries; weekend 26.8%; off-hours 0.0%; lag 0-9 days 91.1%, 10-29 8.9%, 30+ 0.0%
+- Whole ledger: 102,428 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.2%, 30+ 0.8%
+- Same account pattern entered in August 2024: 6 entries, of which 0 carry a posting date in the previous fiscal year.
+
+[E5] Account usage across the ledger (entries touching each account): 1200 Bank 60; 1600 Trade payables 65,843 (ledger total 102,429 entries).
+
+[E6] Amount context: largest line EUR 74.65. Percentile among same-account-pattern entries: 32.1% (median EUR 182.92); among those with the same posting text "Hedge Trimmer" (4 entries): 25.0% (median EUR 363.44).
+=====
+
+########## Q02 ##########
+=====
+You are an auditor reviewing journal entries flagged by journal-entry tests (JETs) in the annual audit of a small trading company that sells gardening tools. The general ledger covers fiscal years 2023 and 2024 (calendar years) and holds 102,429 journal entries posted by six accountants. Decide whether the flagged entry below is an audit exception that needs follow-up or a false alarm that can be cleared.
+
+You are given the entry and the results of six read-only lookups on the full ledger, labelled E1 to E6. Use only this evidence and cite evidence IDs for every claim. Do not treat a single unusual attribute as conclusive.
+
+Reply with this JSON only:
+{
+  "verdict": "audit_exception" or "false_alarm",
+  "risk_type": "short phrase, or none",
+  "confidence": 0-100,
+  "supporting_evidence": [{"claim": "...", "evidence_ids": ["E2"]}],
+  "contradicting_evidence": [{"claim": "...", "evidence_ids": ["E4"]}],
+  "reasoning": "80 words or fewer",
+  "remaining_uncertainty": "one sentence"
+}
+
+CASE Q02
+Flagged by: J1 high value: one of the 1,000 highest postings of fiscal year 2023; J2 high cash: posting to a cash account above EUR 1,500
+
+[E1] Entry a_1570: user Max; posting text "Lawn Mower"; document date 2023-04-20; posting date 2023-04-20 (fiscal year 2023); entered 2023-04-25 16:05:38 (Tuesday, fiscal year 2023); entry lag 5 days.
+| Account | Account name | D/C | Amount (EUR) | Tax rate | ref_id |
+|---|---|---|---|---|---|
+| 3400 | Cost of merchandise, 19% input tax | D | 3,736.00 | 0.19 | 0 |
+| 1576 | Deductible input tax, 19% | D | 709.84 | 0.19 | 0 |
+| 1000 | Cash-in-hand | C | 4,445.84 | 0.19 | 0 |
+
+[E2] Linked entries (clearing references in both directions):
+- This entry's ref_id: none (0).
+- Entries whose ref_id points to this entry: a_6570 | user Bob | text "Lawn Mower" | document date 2023-04-24 | entered 2023-04-30 16:05:38 (Sunday) | lines: 1600 D 4,445.84; 1100 C 4,445.84
+- Ledger-wide: of 50,850 clearing links, 98.6% have the same user on both entries and 99.8% have the same posting text.
+
+[E3] Other entries with the same account pattern (1000C / 1576D / 3400D): 55. By user: Max 55.
+- Max's entries in total: 12,856; share with this account pattern: 0.4%.
+
+[E4] Timing profiles (excluding this entry):
+- User Max: 12,856 entries; weekend 15.1%; off-hours 0.8%; lag 0-9 days 93.2%, 10-29 6.6%, 30+ 0.2%
+- Same account pattern, all users: 55 entries; weekend 0.0%; off-hours 0.0%; lag 0-9 days 87.3%, 10-29 10.9%, 30+ 1.8%
+- Whole ledger: 102,428 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.2%, 30+ 0.8%
+- Same account pattern entered in April 2023: 3 entries, of which 0 carry a posting date in the previous fiscal year.
+
+[E5] Account usage across the ledger (entries touching each account): 1000 Cash-in-hand 12,060; 1576 Deductible input tax, 19% 33,253; 3400 Cost of merchandise, 19% input tax 33,060 (ledger total 102,429 entries).
+
+[E6] Amount context: largest line EUR 4,445.84. Percentile among same-account-pattern entries: 76.4% (median EUR 3,892.34); among those with the same posting text "Lawn Mower" (55 entries): 76.4% (median EUR 3,892.34).
+=====
+
+########## Q03 ##########
+=====
+You are an auditor reviewing journal entries flagged by journal-entry tests (JETs) in the annual audit of a small trading company that sells gardening tools. The general ledger covers fiscal years 2023 and 2024 (calendar years) and holds 102,429 journal entries posted by six accountants. Decide whether the flagged entry below is an audit exception that needs follow-up or a false alarm that can be cleared.
+
+You are given the entry and the results of six read-only lookups on the full ledger, labelled E1 to E6. Use only this evidence and cite evidence IDs for every claim. Do not treat a single unusual attribute as conclusive.
+
+Reply with this JSON only:
+{
+  "verdict": "audit_exception" or "false_alarm",
+  "risk_type": "short phrase, or none",
+  "confidence": 0-100,
+  "supporting_evidence": [{"claim": "...", "evidence_ids": ["E2"]}],
+  "contradicting_evidence": [{"claim": "...", "evidence_ids": ["E4"]}],
+  "reasoning": "80 words or fewer",
+  "remaining_uncertainty": "one sentence"
+}
+
+CASE Q03
+Flagged by: J4 weekend: entered on a Sunday
+
+[E1] Entry ad_4182: user Bob; posting text "Gardening Gloves"; document date 2024-06-04; posting date 2024-06-04 (fiscal year 2024); entered 2024-06-09 16:02:18 (Sunday, fiscal year 2024); entry lag 5 days.
+| Account | Account name | D/C | Amount (EUR) | Tax rate | ref_id |
+|---|---|---|---|---|---|
+| 1600 | Trade payables | D | 21.28 | 0.19 | ad_182 |
+| 1100 | Bank (Postbank) | C | 21.28 | 0.19 | ad_182 |
+
+[E2] Linked entries (clearing references in both directions):
+- This entry's ref_id points to: ad_182 | user Bob | text "Gardening Gloves" | document date 2024-05-30 | entered 2024-06-07 16:02:18 (Friday) | lines: 3400 D 17.88; 1576 D 3.40; 1600 C 21.28
+- Entries whose ref_id points to this entry: none.
+- Ledger-wide: of 50,850 clearing links, 98.6% have the same user on both entries and 99.8% have the same posting text.
+
+[E3] Other entries with the same account pattern (1100C / 1600D): 21,795. By user: Bob 6,443, Alice 5,070, David 5,053, Max 2,487, Fred 1,505, Charlie 1,237.
+- Bob's entries in total: 32,289; share with this account pattern: 20.0%.
+
+[E4] Timing profiles (excluding this entry):
+- User Bob: 32,289 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.3%, 30+ 0.7%
+- Same account pattern, all users: 21,795 entries; weekend 30.5%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 8.0%, 30+ 0.0%
+- Whole ledger: 102,428 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.2%, 30+ 0.8%
+- Same account pattern entered in June 2024: 1,211 entries, of which 0 carry a posting date in the previous fiscal year.
+
+[E5] Account usage across the ledger (entries touching each account): 1100 Bank (Postbank) 39,301; 1600 Trade payables 65,843 (ledger total 102,429 entries).
+
+[E6] Amount context: largest line EUR 21.28. Percentile among same-account-pattern entries: 8.0% (median EUR 286.67); among those with the same posting text "Gardening Gloves" (2,170 entries): 66.1% (median EUR 16.23).
+=====
+
+########## Q04 ##########
+=====
+You are an auditor reviewing journal entries flagged by journal-entry tests (JETs) in the annual audit of a small trading company that sells gardening tools. The general ledger covers fiscal years 2023 and 2024 (calendar years) and holds 102,429 journal entries posted by six accountants. Decide whether the flagged entry below is an audit exception that needs follow-up or a false alarm that can be cleared.
+
+You are given the entry and the results of six read-only lookups on the full ledger, labelled E1 to E6. Use only this evidence and cite evidence IDs for every claim. Do not treat a single unusual attribute as conclusive.
+
+Reply with this JSON only:
+{
+  "verdict": "audit_exception" or "false_alarm",
+  "risk_type": "short phrase, or none",
+  "confidence": 0-100,
+  "supporting_evidence": [{"claim": "...", "evidence_ids": ["E2"]}],
+  "contradicting_evidence": [{"claim": "...", "evidence_ids": ["E4"]}],
+  "reasoning": "80 words or fewer",
+  "remaining_uncertainty": "one sentence"
+}
+
+CASE Q04
+Flagged by: J4 weekend: entered on a Saturday
+
+[E1] Entry c_6859: user Fred; posting text "Lawn Mower"; document date 2023-03-06; posting date 2023-03-06 (fiscal year 2023); entered 2023-03-11 09:19:29 (Saturday, fiscal year 2023); entry lag 5 days.
+| Account | Account name | D/C | Amount (EUR) | Tax rate | ref_id |
+|---|---|---|---|---|---|
+| 1100 | Bank (Postbank) | D | 1,100.35 | 0.19 | c_3359 |
+| 1400 | Trade receivables | C | 1,100.35 | 0.19 | c_3359 |
+
+[E2] Linked entries (clearing references in both directions):
+- This entry's ref_id points to: c_3359 | user Bob | text "Lawn Mower" | document date 2023-03-01 | entered 2023-03-07 09:19:29 (Tuesday) | lines: 1400 D 1,100.35; 8400 C 924.66; 1776 C 175.69
+- Entries whose ref_id points to this entry: none.
+- Ledger-wide: of 50,850 clearing links, 98.6% have the same user on both entries and 99.8% have the same posting text.
+
+[E3] Other entries with the same account pattern (1100D / 1400C): 16,955. By user: Bob 6,342, Alice 5,755, Max 1,825, David 1,687, Fred 691, Charlie 655.
+- Fred's entries in total: 6,950; share with this account pattern: 9.9%.
+
+[E4] Timing profiles (excluding this entry):
+- User Fred: 6,950 entries; weekend 18.8%; off-hours 4.4%; lag 0-9 days 86.7%, 10-29 10.4%, 30+ 2.9%
+- Same account pattern, all users: 16,955 entries; weekend 30.8%; off-hours 0.6%; lag 0-9 days 92.2%, 10-29 7.8%, 30+ 0.0%
+- Whole ledger: 102,428 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.2%, 30+ 0.8%
+- Same account pattern entered in March 2023: 362 entries, of which 0 carry a posting date in the previous fiscal year.
+
+[E5] Account usage across the ledger (entries touching each account): 1100 Bank (Postbank) 39,301; 1400 Trade receivables 35,949 (ledger total 102,429 entries).
+
+[E6] Amount context: largest line EUR 1,100.35. Percentile among same-account-pattern entries: 95.2% (median EUR 123.15); among those with the same posting text "Lawn Mower" (1,753 entries): 53.3% (median EUR 755.57).
+=====
+
+########## Q05 ##########
+=====
+You are an auditor reviewing journal entries flagged by journal-entry tests (JETs) in the annual audit of a small trading company that sells gardening tools. The general ledger covers fiscal years 2023 and 2024 (calendar years) and holds 102,429 journal entries posted by six accountants. Decide whether the flagged entry below is an audit exception that needs follow-up or a false alarm that can be cleared.
+
+You are given the entry and the results of six read-only lookups on the full ledger, labelled E1 to E6. Use only this evidence and cite evidence IDs for every claim. Do not treat a single unusual attribute as conclusive.
+
+Reply with this JSON only:
+{
+  "verdict": "audit_exception" or "false_alarm",
+  "risk_type": "short phrase, or none",
+  "confidence": 0-100,
+  "supporting_evidence": [{"claim": "...", "evidence_ids": ["E2"]}],
+  "contradicting_evidence": [{"claim": "...", "evidence_ids": ["E4"]}],
+  "reasoning": "80 words or fewer",
+  "remaining_uncertainty": "one sentence"
+}
+
+CASE Q05
+Flagged by: J3 delayed entry: entered 43 days after the document date (30+ day band)
+
+[E1] Entry g_106: user David; posting text "Rake"; document date 2023-11-07; posting date 2023-11-07 (fiscal year 2023); entered 2023-12-20 12:12:09 (Wednesday, fiscal year 2023); entry lag 43 days.
+| Account | Account name | D/C | Amount (EUR) | Tax rate | ref_id |
+|---|---|---|---|---|---|
+| 3400 | Cost of merchandise, 19% input tax | D | 144.54 | 0.19 | 0 |
+| 1576 | Deductible input tax, 19% | D | 27.46 | 0.19 | 0 |
+| 1600 | Trade payables | C | 172.00 | 0.19 | 0 |
+
+[E2] Linked entries (clearing references in both directions):
+- This entry's ref_id: none (0).
+- Entries whose ref_id points to this entry: g_1606 | user Charlie | text "Rake" | document date 2023-12-13 | entered 2023-12-22 12:12:09 (Friday) | lines: 1600 D 172.00; 1000 C 172.00
+- Ledger-wide: of 50,850 clearing links, 98.6% have the same user on both entries and 99.8% have the same posting text.
+
+[E3] Other entries with the same account pattern (1576D / 1600C / 3400D): 32,943. By user: Bob 9,533, David 7,254, Alice 7,071, Max 4,553, Fred 2,350, Charlie 2,182.
+- David's entries in total: 17,801; share with this account pattern: 40.8%.
+
+[E4] Timing profiles (excluding this entry):
+- User David: 17,801 entries; weekend 14.6%; off-hours 0.0%; lag 0-9 days 92.5%, 10-29 6.7%, 30+ 0.8%
+- Same account pattern, all users: 32,943 entries; weekend 0.3%; off-hours 1.0%; lag 0-9 days 91.6%, 10-29 6.7%, 30+ 1.6%
+- Whole ledger: 102,428 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.2%, 30+ 0.8%
+- Same account pattern entered in December 2023: 904 entries, of which 0 carry a posting date in the previous fiscal year.
+
+[E5] Account usage across the ledger (entries touching each account): 1576 Deductible input tax, 19% 33,253; 1600 Trade payables 65,843; 3400 Cost of merchandise, 19% input tax 33,060 (ledger total 102,429 entries).
+
+[E6] Amount context: largest line EUR 172.00. Percentile among same-account-pattern entries: 47.8% (median EUR 193.42); among those with the same posting text "Rake" (3,230 entries): 54.4% (median EUR 137.79).
+=====
+
+########## Q06 ##########
+=====
+You are an auditor reviewing journal entries flagged by journal-entry tests (JETs) in the annual audit of a small trading company that sells gardening tools. The general ledger covers fiscal years 2023 and 2024 (calendar years) and holds 102,429 journal entries posted by six accountants. Decide whether the flagged entry below is an audit exception that needs follow-up or a false alarm that can be cleared.
+
+You are given the entry and the results of six read-only lookups on the full ledger, labelled E1 to E6. Use only this evidence and cite evidence IDs for every claim. Do not treat a single unusual attribute as conclusive.
+
+Reply with this JSON only:
+{
+  "verdict": "audit_exception" or "false_alarm",
+  "risk_type": "short phrase, or none",
+  "confidence": 0-100,
+  "supporting_evidence": [{"claim": "...", "evidence_ids": ["E2"]}],
+  "contradicting_evidence": [{"claim": "...", "evidence_ids": ["E4"]}],
+  "reasoning": "80 words or fewer",
+  "remaining_uncertainty": "one sentence"
+}
+
+CASE Q06
+Flagged by: J2 high cash: posting to a cash account above EUR 1,500
+
+[E1] Entry g_1846: user Fred; posting text "Lawn Mower"; document date 2023-07-07; posting date 2023-07-07 (fiscal year 2023); entered 2023-07-10 10:41:02 (Monday, fiscal year 2023); entry lag 3 days.
+| Account | Account name | D/C | Amount (EUR) | Tax rate | ref_id |
+|---|---|---|---|---|---|
+| 1600 | Trade payables | D | 2,445.21 | 0.19 | g_346 |
+| 1000 | Cash-in-hand | C | 2,445.21 | 0.19 | g_346 |
+
+[E2] Linked entries (clearing references in both directions):
+- This entry's ref_id points to: g_346 | user Fred | text "Lawn Mower" | document date 2023-06-30 | entered 2023-07-06 10:41:02 (Thursday) | lines: 3400 D 2,054.80; 1576 D 390.41; 1600 C 2,445.21
+- Entries whose ref_id points to this entry: none.
+- Ledger-wide: of 50,850 clearing links, 98.6% have the same user on both entries and 99.8% have the same posting text.
+
+[E3] Other entries with the same account pattern (1000C / 1600D): 10,984. By user: Bob 2,966, Max 2,062, David 2,045, Alice 1,912, Fred 1,099, Charlie 900.
+- Fred's entries in total: 6,950; share with this account pattern: 15.8%.
+
+[E4] Timing profiles (excluding this entry):
+- User Fred: 6,950 entries; weekend 18.8%; off-hours 4.4%; lag 0-9 days 86.7%, 10-29 10.4%, 30+ 2.9%
+- Same account pattern, all users: 10,984 entries; weekend 30.3%; off-hours 1.3%; lag 0-9 days 92.4%, 10-29 7.6%, 30+ 0.0%
+- Whole ledger: 102,428 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.2%, 30+ 0.8%
+- Same account pattern entered in July 2023: 463 entries, of which 0 carry a posting date in the previous fiscal year.
+
+[E5] Account usage across the ledger (entries touching each account): 1000 Cash-in-hand 12,060; 1600 Trade payables 65,843 (ledger total 102,429 entries).
+
+[E6] Amount context: largest line EUR 2,445.21. Percentile among same-account-pattern entries: 98.1% (median EUR 72.47); among those with the same posting text "Lawn Mower" (1,158 entries): 82.2% (median EUR 228.96).
+=====
+
+########## Q07 ##########
+=====
+You are an auditor reviewing journal entries flagged by journal-entry tests (JETs) in the annual audit of a small trading company that sells gardening tools. The general ledger covers fiscal years 2023 and 2024 (calendar years) and holds 102,429 journal entries posted by six accountants. Decide whether the flagged entry below is an audit exception that needs follow-up or a false alarm that can be cleared.
+
+You are given the entry and the results of six read-only lookups on the full ledger, labelled E1 to E6. Use only this evidence and cite evidence IDs for every claim. Do not treat a single unusual attribute as conclusive.
+
+Reply with this JSON only:
+{
+  "verdict": "audit_exception" or "false_alarm",
+  "risk_type": "short phrase, or none",
+  "confidence": 0-100,
+  "supporting_evidence": [{"claim": "...", "evidence_ids": ["E2"]}],
+  "contradicting_evidence": [{"claim": "...", "evidence_ids": ["E4"]}],
+  "reasoning": "80 words or fewer",
+  "remaining_uncertainty": "one sentence"
+}
+
+CASE Q07
+Flagged by: J4 weekend: entered on a Saturday; J4 off-hours: entered at 06:50 (regular hours 08:00-18:00)
+
+[E1] Entry g_2213: user Charlie; posting text "Hedge Trimmer"; document date 2023-05-15; posting date 2023-05-15 (fiscal year 2023); entered 2023-05-20 06:50:15 (Saturday, fiscal year 2023); entry lag 5 days.
+| Account | Account name | D/C | Amount (EUR) | Tax rate | ref_id |
+|---|---|---|---|---|---|
+| 1600 | Trade payables | D | 362.36 | 0.19 | g_713 |
+| 1000 | Cash-in-hand | C | 362.36 | 0.19 | g_713 |
+
+[E2] Linked entries (clearing references in both directions):
+- This entry's ref_id points to: g_713 | user Charlie | text "Hedge Trimmer" | document date 2023-05-10 | entered 2023-05-15 06:50:15 (Monday) | lines: 3400 D 304.50; 1576 D 57.86; 1600 C 362.36
+- Entries whose ref_id points to this entry: none.
+- Ledger-wide: of 50,850 clearing links, 98.6% have the same user on both entries and 99.8% have the same posting text.
+
+[E3] Other entries with the same account pattern (1000C / 1600D): 10,984. By user: Bob 2,966, Max 2,062, David 2,045, Alice 1,912, Fred 1,100, Charlie 899.
+- Charlie's entries in total: 6,353; share with this account pattern: 14.2%.
+
+[E4] Timing profiles (excluding this entry):
+- User Charlie: 6,353 entries; weekend 16.1%; off-hours 4.2%; lag 0-9 days 88.5%, 10-29 8.4%, 30+ 3.0%
+- Same account pattern, all users: 10,984 entries; weekend 30.3%; off-hours 1.3%; lag 0-9 days 92.4%, 10-29 7.6%, 30+ 0.0%
+- Whole ledger: 102,428 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.2%, 30+ 0.8%
+- Same account pattern entered in May 2023: 509 entries, of which 0 carry a posting date in the previous fiscal year.
+
+[E5] Account usage across the ledger (entries touching each account): 1000 Cash-in-hand 12,060; 1600 Trade payables 65,843 (ledger total 102,429 entries).
+
+[E6] Amount context: largest line EUR 362.36. Percentile among same-account-pattern entries: 88.4% (median EUR 72.47); among those with the same posting text "Hedge Trimmer" (1,067 entries): 77.9% (median EUR 74.65).
+=====
+
+########## Q08 ##########
+=====
+You are an auditor reviewing journal entries flagged by journal-entry tests (JETs) in the annual audit of a small trading company that sells gardening tools. The general ledger covers fiscal years 2023 and 2024 (calendar years) and holds 102,429 journal entries posted by six accountants. Decide whether the flagged entry below is an audit exception that needs follow-up or a false alarm that can be cleared.
+
+You are given the entry and the results of six read-only lookups on the full ledger, labelled E1 to E6. Use only this evidence and cite evidence IDs for every claim. Do not treat a single unusual attribute as conclusive.
+
+Reply with this JSON only:
+{
+  "verdict": "audit_exception" or "false_alarm",
+  "risk_type": "short phrase, or none",
+  "confidence": 0-100,
+  "supporting_evidence": [{"claim": "...", "evidence_ids": ["E2"]}],
+  "contradicting_evidence": [{"claim": "...", "evidence_ids": ["E4"]}],
+  "reasoning": "80 words or fewer",
+  "remaining_uncertainty": "one sentence"
+}
+
+CASE Q08
+Flagged by: J4 weekend: entered on a Sunday
+
+[E1] Entry ad_6149: user David; posting text "Garden Shears"; document date 2024-08-06; posting date 2024-08-06 (fiscal year 2024); entered 2024-08-11 08:33:01 (Sunday, fiscal year 2024); entry lag 5 days.
+| Account | Account name | D/C | Amount (EUR) | Tax rate | ref_id |
+|---|---|---|---|---|---|
+| 1600 | Trade payables | D | 132.82 | 0.19 | ac_395 |
+| 1100 | Bank (Postbank) | C | 132.82 | 0.19 | ac_395 |
+
+[E2] Linked entries (clearing references in both directions):
+- This entry's ref_id points to: ac_395 | user David | text "Watering Can" | document date 2024-09-04 | entered 2024-09-06 09:29:49 (Friday) | lines: 1400 D 20.23; 8400 C 17.00; 1776 C 3.23
+- Entries whose ref_id points to this entry: none.
+- Ledger-wide: of 50,850 clearing links, 98.6% have the same user on both entries and 99.8% have the same posting text.
+
+[E3] Other entries with the same account pattern (1100C / 1600D): 21,795. By user: Bob 6,444, Alice 5,070, David 5,052, Max 2,487, Fred 1,505, Charlie 1,237.
+- David's entries in total: 17,801; share with this account pattern: 28.4%.
+
+[E4] Timing profiles (excluding this entry):
+- User David: 17,801 entries; weekend 14.6%; off-hours 0.0%; lag 0-9 days 92.5%, 10-29 6.7%, 30+ 0.8%
+- Same account pattern, all users: 21,795 entries; weekend 30.5%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 8.0%, 30+ 0.0%
+- Whole ledger: 102,428 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.2%, 30+ 0.8%
+- Same account pattern entered in August 2024: 1,265 entries, of which 0 carry a posting date in the previous fiscal year.
+
+[E5] Account usage across the ledger (entries touching each account): 1100 Bank (Postbank) 39,301; 1600 Trade payables 65,843 (ledger total 102,429 entries).
+
+[E6] Amount context: largest line EUR 132.82. Percentile among same-account-pattern entries: 27.7% (median EUR 286.67); among those with the same posting text "Garden Shears" (2,173 entries): 26.8% (median EUR 236.41).
+=====
+
+########## Q09 ##########
+=====
+You are an auditor reviewing journal entries flagged by journal-entry tests (JETs) in the annual audit of a small trading company that sells gardening tools. The general ledger covers fiscal years 2023 and 2024 (calendar years) and holds 102,429 journal entries posted by six accountants. Decide whether the flagged entry below is an audit exception that needs follow-up or a false alarm that can be cleared.
+
+You are given the entry and the results of six read-only lookups on the full ledger, labelled E1 to E6. Use only this evidence and cite evidence IDs for every claim. Do not treat a single unusual attribute as conclusive.
+
+Reply with this JSON only:
+{
+  "verdict": "audit_exception" or "false_alarm",
+  "risk_type": "short phrase, or none",
+  "confidence": 0-100,
+  "supporting_evidence": [{"claim": "...", "evidence_ids": ["E2"]}],
+  "contradicting_evidence": [{"claim": "...", "evidence_ids": ["E4"]}],
+  "reasoning": "80 words or fewer",
+  "remaining_uncertainty": "one sentence"
+}
+
+CASE Q09
+Flagged by: J1 high value: one of the 1,000 highest postings of fiscal year 2023; J3 delayed entry: entered 58 days after the document date (30+ day band); J4 weekend: entered on a Sunday
+
+[E1] Entry a_3909: user Alice; posting text "Lawn Mower"; document date 2023-12-08; posting date 2023-12-08 (fiscal year 2023); entered 2024-02-04 10:14:30 (Sunday, fiscal year 2024); entry lag 58 days.
+| Account | Account name | D/C | Amount (EUR) | Tax rate | ref_id |
+|---|---|---|---|---|---|
+| 3400 | Cost of merchandise, 19% input tax | D | 3,175.60 | 0.19 | 0 |
+| 1576 | Deductible input tax, 19% | D | 603.36 | 0.19 | 0 |
+| 1600 | Trade payables | C | 3,778.96 | 0.19 | 0 |
+
+[E2] Linked entries (clearing references in both directions):
+- This entry's ref_id: none (0).
+- Entries whose ref_id points to this entry: a_8909 | user Alice | text "Lawn Mower" | document date 2024-02-10 | entered 2024-02-10 12:56:24 (Saturday) | lines: 1600 D 3,778.96; 1100 C 3,778.96
+- Ledger-wide: of 50,850 clearing links, 98.6% have the same user on both entries and 99.8% have the same posting text.
+
+[E3] Other entries with the same account pattern (1576D / 1600C / 3400D): 32,943. By user: Bob 9,533, David 7,255, Alice 7,070, Max 4,553, Fred 2,350, Charlie 2,182.
+- Alice's entries in total: 26,174; share with this account pattern: 27.0%.
+
+[E4] Timing profiles (excluding this entry):
+- User Alice: 26,174 entries; weekend 14.9%; off-hours 0.0%; lag 0-9 days 93.3%, 10-29 6.6%, 30+ 0.1%
+- Same account pattern, all users: 32,943 entries; weekend 0.3%; off-hours 1.0%; lag 0-9 days 91.6%, 10-29 6.7%, 30+ 1.6%
+- Whole ledger: 102,428 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.2%, 30+ 0.8%
+- Same account pattern entered in February 2024: 961 entries, of which 17 carry a posting date in the previous fiscal year.
+
+[E5] Account usage across the ledger (entries touching each account): 1576 Deductible input tax, 19% 33,253; 1600 Trade payables 65,843; 3400 Cost of merchandise, 19% input tax 33,060 (ledger total 102,429 entries).
+
+[E6] Amount context: largest line EUR 3,778.96. Percentile among same-account-pattern entries: 98.5% (median EUR 193.42); among those with the same posting text "Lawn Mower" (3,321 entries): 85.4% (median EUR 1,602.73).
+=====
+
+########## Q10 ##########
+=====
+You are an auditor reviewing journal entries flagged by journal-entry tests (JETs) in the annual audit of a small trading company that sells gardening tools. The general ledger covers fiscal years 2023 and 2024 (calendar years) and holds 102,429 journal entries posted by six accountants. Decide whether the flagged entry below is an audit exception that needs follow-up or a false alarm that can be cleared.
+
+You are given the entry and the results of six read-only lookups on the full ledger, labelled E1 to E6. Use only this evidence and cite evidence IDs for every claim. Do not treat a single unusual attribute as conclusive.
+
+Reply with this JSON only:
+{
+  "verdict": "audit_exception" or "false_alarm",
+  "risk_type": "short phrase, or none",
+  "confidence": 0-100,
+  "supporting_evidence": [{"claim": "...", "evidence_ids": ["E2"]}],
+  "contradicting_evidence": [{"claim": "...", "evidence_ids": ["E4"]}],
+  "reasoning": "80 words or fewer",
+  "remaining_uncertainty": "one sentence"
+}
+
+CASE Q10
+Flagged by: J3 delayed entry: entered 31 days after the document date (30+ day band); J4 off-hours: entered at 05:39 (regular hours 08:00-18:00)
+
+[E1] Entry ah_379: user Bob; posting text "Wheelbarrow"; document date 2024-06-07; posting date 2024-06-07 (fiscal year 2024); entered 2024-07-08 05:39:13 (Monday, fiscal year 2024); entry lag 31 days.
+| Account | Account name | D/C | Amount (EUR) | Tax rate | ref_id |
+|---|---|---|---|---|---|
+| 1400 | Trade receivables | D | 324.79 | 0.19 | 0 |
+| 8400 | Revenue, 19% | C | 272.93 | 0.19 | 0 |
+| 1776 | VAT, 19% | C | 51.86 | 0.19 | 0 |
+
+[E2] Linked entries (clearing references in both directions):
+- This entry's ref_id: none (0).
+- Entries whose ref_id points to this entry: ah_1379 | user Bob | text "Wheelbarrow" | document date 2024-07-01 | entered 2024-07-11 05:39:13 (Thursday) | lines: 1100 D 324.79; 1400 C 324.79
+- Ledger-wide: of 50,850 clearing links, 98.6% have the same user on both entries and 99.8% have the same posting text.
+
+[E3] Other entries with the same account pattern (1400D / 1776C / 8400C): 17,999. By user: Bob 6,657, Alice 5,769, Max 1,844, David 1,742, Charlie 1,007, Fred 980.
+- Bob's entries in total: 32,289; share with this account pattern: 20.6%.
+
+[E4] Timing profiles (excluding this entry):
+- User Bob: 32,289 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.3%, 30+ 0.7%
+- Same account pattern, all users: 17,999 entries; weekend 0.3%; off-hours 0.8%; lag 0-9 days 91.9%, 10-29 6.6%, 30+ 1.5%
+- Whole ledger: 102,428 entries; weekend 15.3%; off-hours 0.9%; lag 0-9 days 92.0%, 10-29 7.2%, 30+ 0.8%
+- Same account pattern entered in July 2024: 1,168 entries, of which 0 carry a posting date in the previous fiscal year.
+
+[E5] Account usage across the ledger (entries touching each account): 1400 Trade receivables 35,949; 1776 VAT, 19% 18,000; 8400 Revenue, 19% 18,000 (ledger total 102,429 entries).
+
+[E6] Amount context: largest line EUR 324.79. Percentile among same-account-pattern entries: 75.9% (median EUR 121.34); among those with the same posting text "Wheelbarrow" (1,749 entries): 49.1% (median EUR 324.79).
+=====
