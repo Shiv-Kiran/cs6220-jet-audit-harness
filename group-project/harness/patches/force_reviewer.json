@@ -1,0 +1,9 @@
+{
+  "id": "force_reviewer",
+  "root_cause": "middleware_mismatch",
+  "harness_dim": "Mid",
+  "target_cluster": "timing_rate",
+  "evidence": "The procedure says to compare rates, and the model still clears a weekend, off-hours, or late entry without citing a rate.",
+  "op": "set_middleware",
+  "middleware": {"force_peer_rate": true}
+}

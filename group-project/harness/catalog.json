@@ -1,0 +1,36 @@
+{
+  "peer_rate": {
+    "description": "This user's weekend, off-hours, and late-posting rates versus the median and the maximum of other users, as of this entry. Rates are shares of that user's own entries. Compare with the median, not the maximum.",
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["user"],
+      "properties": {"user": {"type": "string"}}
+    }
+  },
+  "conditional_share": {
+    "description": "How concentrated this user is inside one slice (weekend, off_hours, delay_10_29, delay_gt29) relative to that user's share of all entries, versus the median user. As of this entry.",
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["user", "slice"],
+      "properties": {
+        "user": {"type": "string"},
+        "slice": {"type": "string", "enum": ["weekend", "off_hours", "delay_10_29", "delay_gt29"]}
+      }
+    }
+  },
+  "linkage_check": {
+    "description": "Compare this entry with entries that share its reference id: amount, account overlap, and date gap. Users of other entries are not returned.",
+    "parameters": {"type": "object", "additionalProperties": false, "required": [], "properties": {}}
+  },
+  "account_rarity": {
+    "description": "How many lines this GL account has as of this entry, and its rank among accounts by line count. Rank 1 is the most used account.",
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gl_account"],
+      "properties": {"gl_account": {"type": "string"}}
+    }
+  }
+}

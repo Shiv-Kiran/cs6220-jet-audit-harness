@@ -1,0 +1,10 @@
+{
+  "id": "peer_rate",
+  "root_cause": "skill_missing",
+  "harness_dim": "T",
+  "target_cluster": "timing_rate",
+  "evidence": "Misses treat a raw count of earlier postings as a normal pattern. The rate against the median peer is not in the tool output.",
+  "op": "add_tool",
+  "tool": "peer_rate",
+  "enrich_user_profile": true
+}

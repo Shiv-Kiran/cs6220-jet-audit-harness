@@ -1,0 +1,9 @@
+{
+  "id": "money_trail",
+  "root_cause": "prompt_ambiguity",
+  "harness_dim": "P",
+  "target_cluster": "who_when",
+  "evidence": "Cleared anomalies whose invoice, tax, and description match. The flag was who posted the entry or when, and the money trail cannot separate those cases.",
+  "op": "add_procedure",
+  "text": "A consistent invoice, payment, tax, and description does not clear an entry whose journal-entry test fired because of who posted it or when it was posted."
+}

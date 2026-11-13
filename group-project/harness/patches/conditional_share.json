@@ -1,0 +1,9 @@
+{
+  "id": "conditional_share",
+  "root_cause": "skill_missing",
+  "harness_dim": "S",
+  "target_cluster": "mild_user",
+  "evidence": "A weekend or late rate versus the median stays mild when many legitimate entries share that timing. The signal is the user's share of the flagged slice versus the user's share of all entries.",
+  "op": "add_tool",
+  "tool": "conditional_share"
+}

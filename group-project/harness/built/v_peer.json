@@ -1,0 +1,25 @@
+{
+  "id": "v_peer",
+  "procedure": [
+    "A consistent invoice, payment, tax, and description does not clear an entry whose journal-entry test fired because of who posted it or when it was posted.",
+    "Close to peers means close to the median from peer_rate, not the maximum. A handful of earlier occurrences can themselves be exceptions."
+  ],
+  "tools": [
+    "user_profile",
+    "account_profile",
+    "user_account_frequency",
+    "amount_percentile",
+    "related_entries",
+    "peer_rate"
+  ],
+  "enrich_user_profile": true,
+  "middleware": {
+    "force_peer_rate": true
+  },
+  "applied": [
+    "peer_rate",
+    "money_trail",
+    "typical_peer",
+    "force_reviewer"
+  ]
+}

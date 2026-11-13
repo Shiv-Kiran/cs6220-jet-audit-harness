@@ -1,0 +1,27 @@
+{
+  "id": "v_conflict",
+  "procedure": [
+    "A consistent invoice, payment, tax, and description does not clear an entry whose journal-entry test fired because of who posted it or when it was posted.",
+    "Close to peers means close to the median from peer_rate, not the maximum. A handful of earlier occurrences can themselves be exceptions.",
+    "If peer_rate shows ratio_to_median above 2 for the rate that matches the fired test (weekend, off-hours, or late posting), conclude audit_exception unless the related transaction explains the timing."
+  ],
+  "tools": [
+    "user_profile",
+    "account_profile",
+    "user_account_frequency",
+    "amount_percentile",
+    "related_entries",
+    "peer_rate"
+  ],
+  "enrich_user_profile": true,
+  "middleware": {
+    "force_peer_rate": true
+  },
+  "applied": [
+    "peer_rate",
+    "money_trail",
+    "typical_peer",
+    "force_reviewer",
+    "weekend_multiple"
+  ]
+}

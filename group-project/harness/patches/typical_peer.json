@@ -1,0 +1,9 @@
+{
+  "id": "typical_peer",
+  "root_cause": "prompt_ambiguity",
+  "harness_dim": "P",
+  "target_cluster": "timing_rate",
+  "evidence": "The model calls a rate close to peers when it matches the highest peer and ignores the median. A few earlier cases are then treated as a pattern.",
+  "op": "add_procedure",
+  "text": "Close to peers means close to the median from peer_rate, not the maximum. A handful of earlier occurrences can themselves be exceptions."
+}

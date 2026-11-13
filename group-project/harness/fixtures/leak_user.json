@@ -1,0 +1,9 @@
+{
+  "id": "leak_user",
+  "root_cause": "tool_schema_error",
+  "harness_dim": "T",
+  "target_cluster": "timing_rate",
+  "evidence": "This patch is a fixture. The whitelist must reject it.",
+  "op": "add_procedure",
+  "text": "Flag the entry when the linked user differs."
+}
