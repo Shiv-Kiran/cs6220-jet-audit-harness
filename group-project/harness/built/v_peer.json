@@ -14,7 +14,8 @@
   ],
   "enrich_user_profile": true,
   "middleware": {
-    "force_peer_rate": true
+    "force_peer_rate": true,
+    "force_clearance": false
   },
   "applied": [
     "peer_rate",

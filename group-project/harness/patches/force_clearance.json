@@ -1,0 +1,9 @@
+{
+  "id": "force_clearance",
+  "root_cause": "middleware_mismatch",
+  "harness_dim": "Mid",
+  "target_cluster": "timing_rate",
+  "evidence": "The follow-up only reviews clearances. Flags on weekend, off-hours, and late entries are never reconsidered, including when the matching rate is at or below the median.",
+  "op": "set_middleware",
+  "middleware": {"force_clearance": true}
+}

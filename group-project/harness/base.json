@@ -3,6 +3,6 @@
   "procedure": [],
   "tools": ["user_profile", "account_profile", "user_account_frequency", "amount_percentile", "related_entries"],
   "enrich_user_profile": false,
-  "middleware": {"force_peer_rate": false},
+  "middleware": {"force_peer_rate": false, "force_clearance": false},
   "applied": []
 }

@@ -7,6 +7,8 @@
 Bundles live in harness/apply.py. v0 is the static Investigator. v_peer adds the
 peer-rate tool, the two procedure lines, and the forced Reviewer follow-up.
 v_conflict adds the "flag above 2x median" line the risk gate is meant to catch.
+v_clear treats a weekend, off-hours, or late flag as a false alarm unless the
+matching peer ratio is above the median, and quotes that ratio in the claim.
 """
 import argparse
 import json
@@ -21,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from probe import Ledger, PROMPTS, TOOLS, score
+from probe import Ledger, PROMPTS, TOOLS, score, traceable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
@@ -29,7 +31,14 @@ from apply import load_bundle
 import tools as harness_tools
 
 TIMING_RULES = {"J3_delayed_10_29d", "J3_very_delayed_gt29d", "J4_non_working_hours", "J4_weekend"}
-ALIASES = {"v2": "v0", "v3": "v_peer"}
+RATE_FOR_RULE = {
+    "J4_weekend": "weekend_rate",
+    "J4_non_working_hours": "off_hours_rate",
+    "J3_delayed_10_29d": "delay_10_29_rate",
+    "J3_very_delayed_gt29d": "delay_gt29_rate",
+}
+CLEARANCE_RATIO = 1.0
+ALIASES = {"v2": "v0", "v3": "v_peer", "v4": "v_clear"}
 
 
 def resolve_harness(name):
@@ -100,6 +109,41 @@ def post(base_url, body):
         time.sleep(2 * (attempt + 1))
 
 
+# Final answers must use this shape. Tool turns stay free-form.
+FINDING_RESPONSE = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "audit_finding",
+        "strict": True,
+        "schema": {
+            "type": "object", "additionalProperties": False,
+            "required": ["verdict", "risk_type", "confidence", "claims", "reasoning"],
+            "properties": {
+                "verdict": {"type": "string", "enum": ["audit_exception", "false_alarm"]},
+                "risk_type": {"type": "string", "enum": ["unusual_user", "unusual_account", "timing",
+                                                         "amount", "linkage", "other", "none"]},
+                "confidence": {"type": "number"},
+                "claims": {"type": "array", "items": {
+                    "type": "object", "additionalProperties": False,
+                    "required": ["claim", "evidence_id"],
+                    "properties": {"claim": {"type": "string"}, "evidence_id": {"type": "string"}},
+                }},
+                "reasoning": {"type": "string"},
+            },
+        },
+    },
+}
+
+
+def normalize_claim(claim):
+    if isinstance(claim, str):
+        claim = {"claim": claim, "evidence_id": ""}
+    if not isinstance(claim, dict):
+        return {"claim": "", "evidence_id": ""}
+    text = str(claim.get("claim") or claim.get("value") or "")
+    return {"claim": text, "value": text, "evidence_id": str(claim.get("evidence_id") or "")}
+
+
 def parse_finding(text):
     if not text:
         raise ValueError("empty completion")
@@ -117,9 +161,77 @@ def parse_finding(text):
         raise ValueError(f"bad verdict {value.get('verdict')!r}")
     value.setdefault("risk_type", "other")
     value.setdefault("confidence", 0.5)
-    value.setdefault("claims", [])
+    value["claims"] = [normalize_claim(c) for c in (value.get("claims") or [])]
     value.setdefault("reasoning", "")
     return value
+
+
+def peer_snapshot(ledger, case, evidence, trace):
+    """Return the peer_rate payload, calling the tool if the model never did."""
+    for step in trace:
+        if step["tool"] == "peer_rate":
+            return step["evidence_id"], json.loads(evidence[step["evidence_id"]])
+    ev = f"EV-{len(evidence)}"
+    user = ledger.entries.at[case, "user"]
+    result = harness_tools.peer_rate(ledger, case, user)
+    payload = {"evidence_id": ev, **result}
+    evidence[ev] = json.dumps(payload, default=str)
+    trace.append({"tool": "peer_rate", "args": {"user": user}, "evidence_id": ev, "forced": True})
+    return ev, payload
+
+
+def matched_rates(payload, rules):
+    ratios = payload.get("ratio_to_median") or {}
+    own = payload.get("self") or {}
+    rows = []
+    for rule, key in RATE_FOR_RULE.items():
+        if rule not in rules:
+            continue
+        raw = ratios.get(key)
+        try:
+            ratio = float(raw) if raw is not None else None
+        except (TypeError, ValueError):
+            ratio = None
+        rows.append({
+            "rate": key,
+            "ratio": ratio,
+            "ratio_text": None if raw is None else str(raw),
+            "self_text": None if own.get(key) is None else str(own[key]),
+        })
+    return rows
+
+
+def above_clearance(rows):
+    return any(row["ratio"] is not None and row["ratio"] > CLEARANCE_RATIO for row in rows)
+
+
+def quoted_ratio(rows):
+    for row in rows:
+        if row["ratio_text"]:
+            return row["ratio_text"], row["rate"]
+    for row in rows:
+        if row["self_text"]:
+            return row["self_text"], row["rate"]
+    return None, None
+
+
+def overturn_clearance(finding, rows, evidence_id):
+    quoted, rate = quoted_ratio(rows)
+    claim = {"claim": quoted or "", "value": quoted or "", "evidence_id": evidence_id}
+    updated = dict(finding)
+    updated["verdict"] = "false_alarm"
+    updated["risk_type"] = "none"
+    updated["claims"] = [claim] + list(finding.get("claims") or [])
+    note = f"Clearance rule: {rate or 'the matching rate'} is not above the peer median."
+    updated["reasoning"] = (note + " " + str(finding.get("reasoning") or "")).strip()
+    return updated
+
+
+def ask_finding(base_url, model, messages, content):
+    messages.append({"role": "user", "content": content})
+    resp = post(base_url, {"model": model, "messages": messages, "temperature": 0, "max_tokens": 800,
+                           "response_format": FINDING_RESPONSE})
+    return parse_finding(resp["choices"][0]["message"].get("content") or "")
 
 
 def run_case(ledger, case, base_url, model, harness):
@@ -129,7 +241,7 @@ def run_case(ledger, case, base_url, model, harness):
     instructions = PROMPTS["v2"] + (("\n\n" + extra) if extra else "")
     messages = [
         {"role": "system", "content": instructions},
-        {"role": "user", "content": f"Case dossier:\n{evidence['EV-0']}\nInvestigate and give your finding as JSON with verdict, risk_type, confidence, claims, reasoning."},
+        {"role": "user", "content": f"Case dossier:\n{evidence['EV-0']}\nInvestigate and give your finding as JSON. Each claim must be {{\"claim\": \"...\", \"evidence_id\": \"EV-k\"}}."},
     ]
     tools = chat_tools(harness)
     trace, started = [], time.time()
@@ -139,15 +251,23 @@ def run_case(ledger, case, base_url, model, harness):
         if turn < 7:
             body["tools"] = tools
             body["tool_choice"] = "auto"
+        else:
+            body["response_format"] = FINDING_RESPONSE
         resp = post(base_url, body)
         message = resp["choices"][0]["message"]
         calls = message.get("tool_calls") or []
         if not calls:
+            if "response_format" not in body:
+                messages.append({"role": "assistant", "content": message.get("content") or ""})
+                messages.append({"role": "user", "content": "Return the finding again as one JSON object. Each claim must be {\"claim\": \"...\", \"evidence_id\": \"EV-k\"}."})
+                resp = post(base_url, {"model": model, "messages": messages, "temperature": 0, "max_tokens": 800,
+                                       "response_format": FINDING_RESPONSE})
+                message = resp["choices"][0]["message"]
             try:
                 finding = parse_finding(message.get("content") or "")
             except (ValueError, json.JSONDecodeError):
                 messages.append({"role": "assistant", "content": message.get("content") or ""})
-                messages.append({"role": "user", "content": "Reply with one JSON object only, matching the finding schema. No markdown."})
+                messages.append({"role": "user", "content": "Reply with one JSON object only. Each claim is {\"claim\", \"evidence_id\"}."})
                 continue
             break
         messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
@@ -168,17 +288,66 @@ def run_case(ledger, case, base_url, model, harness):
         resp = post(base_url, body)
         finding = parse_finding(resp["choices"][0]["message"].get("content") or "")
     rules = set(ledger.rules[case])
+    timing = bool(rules & TIMING_RULES)
     used_peer = any(step["tool"] == "peer_rate" for step in trace)
-    if harness["middleware"].get("force_peer_rate") and finding["verdict"] == "false_alarm" and (rules & TIMING_RULES) and not used_peer:
-        ev = f"EV-{len(evidence)}"
-        user = ledger.entries.at[case, "user"]
-        result = peer_rate(ledger, case, user)
-        evidence[ev] = json.dumps({"evidence_id": ev, **result}, default=str)
-        trace.append({"tool": "peer_rate", "args": {"user": user}, "evidence_id": ev, "forced": True})
-        messages.append({"role": "user", "content": f"Reviewer follow-up. peer_rate evidence {evidence[ev]}. Keep false_alarm or overturn to audit_exception. Return the JSON finding."})
-        resp = post(base_url, {"model": model, "messages": messages, "temperature": 0, "max_tokens": 800})
-        finding = parse_finding(resp["choices"][0]["message"].get("content") or "")
+    clearance = {"reviewed": False, "model_verdict": finding["verdict"], "overturned": False, "ratios": {}}
+    if harness["middleware"].get("force_peer_rate") and finding["verdict"] == "false_alarm" and timing and not used_peer:
+        ev, _payload = peer_snapshot(ledger, case, evidence, trace)
+        finding = ask_finding(
+            base_url, model, messages,
+            "Reviewer follow-up. peer_rate evidence "
+            f"{evidence[ev]}. Keep false_alarm, or overturn to audit_exception only if ratio_to_median "
+            "for the fired test is greater than 1. Each claim must be a number copied from that evidence. "
+            "Return the JSON finding.",
+        )
+        clearance["model_verdict"] = finding["verdict"]
+    if harness["middleware"].get("force_clearance") and finding["verdict"] == "audit_exception" and timing:
+        ev, payload = peer_snapshot(ledger, case, evidence, trace)
+        rows = matched_rates(payload, rules)
+        shown = ", ".join(
+            f"{row['rate']} ratio_to_median {row['ratio_text']}" if row["ratio_text"]
+            else f"{row['rate']} has no ratio_to_median"
+            for row in rows
+        ) or "no timing rate"
+        allow = above_clearance(rows)
+        instruction = (
+            "Reviewer follow-up. You returned audit_exception on a weekend, off-hours, or late posting. "
+            f"peer_rate evidence {evidence[ev]}. Matching rates: {shown}. "
+            "That flag is a false alarm unless ratio_to_median for a fired test is greater than 1. "
+        )
+        instruction += (
+            "A matching ratio is above the median, so you may keep audit_exception. "
+            if allow else
+            "No matching ratio is above the median, so return false_alarm. "
+        )
+        instruction += "Each claim must be a number copied from the evidence, with its evidence_id. Return the JSON finding."
+        try:
+            finding = ask_finding(base_url, model, messages, instruction)
+        except (ValueError, json.JSONDecodeError, RuntimeError):
+            pass
+        clearance["reviewed"] = True
+        clearance["model_verdict"] = finding["verdict"]
+        clearance["ratios"] = {row["rate"]: row["ratio"] for row in rows}
+        if finding["verdict"] == "audit_exception" and not allow:
+            finding = overturn_clearance(finding, rows, ev)
+            clearance["overturned"] = True
+    if harness["middleware"].get("force_clearance") and finding.get("claims"):
+        if not any(traceable(claim, evidence) for claim in finding["claims"]):
+            try:
+                retry = ask_finding(
+                    base_url, model, messages,
+                    "Your claims are not copied from the evidence. Reply again. Each claim text must be a "
+                    "number that appears in a tool result, and evidence_id must be that result's id.",
+                )
+                if clearance["overturned"]:
+                    retry["verdict"] = "false_alarm"
+                    retry["risk_type"] = "none"
+                if any(traceable(claim, evidence) for claim in retry["claims"]):
+                    finding = retry
+            except (ValueError, json.JSONDecodeError, RuntimeError):
+                pass
     return {"entry_id": case, "finding": finding, "turns": len(trace) + 1, "tool_calls": trace,
+            "clearance": clearance,
             "tokens": {"input": 0, "cached": 0, "output": 0, "reasoning": 0},
             "cost_usd": 0.0, "latency_s": round(time.time() - started, 1), "evidence": evidence,
             "service_tier": "local", "prompt": "v2", "effort": "none", "harness": harness["id"], "model": model}
@@ -224,7 +393,8 @@ if __name__ == "__main__":
     parser.add_argument("--ledger", default="B")
     parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     parser.add_argument("--model", default="qwen")
-    parser.add_argument("--harness", default="v0", choices=["v0", "v2", "v3", "v_peer", "v_share", "v_conflict"])
+    parser.add_argument("--harness", default="v0",
+                        choices=["v0", "v2", "v3", "v4", "v_peer", "v_share", "v_conflict", "v_clear"])
     parser.add_argument("--n", type=int, default=48)
     parser.add_argument("--slice", action="store_true", help="frozen 3-per-marking plus 24 normals, seed 6220")
     parser.add_argument("--cases", default=None)

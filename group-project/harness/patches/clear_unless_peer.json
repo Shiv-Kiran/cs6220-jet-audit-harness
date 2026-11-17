@@ -1,0 +1,9 @@
+{
+  "id": "clear_unless_peer",
+  "root_cause": "prompt_ambiguity",
+  "harness_dim": "P",
+  "target_cluster": "timing_rate",
+  "evidence": "The model calls peer_rate and still flags a weekend, off-hours, or late entry whose rate sits near the median. Seeing the ratio did not change the verdict.",
+  "op": "add_procedure",
+  "text": "A weekend, off-hours, or late posting is a false alarm unless peer_rate shows ratio_to_median greater than 1 for the rate that matches the fired test. A rate at or below the median is not evidence of an exception. A claim must quote that ratio, or another number copied from the cited evidence, rather than a sentence."
+}

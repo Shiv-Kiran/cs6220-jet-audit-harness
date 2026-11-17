@@ -10,7 +10,8 @@
   ],
   "enrich_user_profile": false,
   "middleware": {
-    "force_peer_rate": false
+    "force_peer_rate": false,
+    "force_clearance": false
   },
   "applied": []
 }
