@@ -228,11 +228,22 @@ def run_case(ledger, case, key, budget, effort, tier, prompt):
             "service_tier": resp.get("service_tier"), "prompt": prompt, "effort": effort}
 
 
+def claim_text(claim):
+    """Quoted text from a claim. GPT uses `value`; Qwen used `claim`."""
+    if not isinstance(claim, dict):
+        return ""
+    return str(claim.get("value") or claim.get("claim") or "").strip()
+
+
 def traceable(claim, evidence):
-    text = evidence.get(claim["evidence_id"])
+    if not isinstance(claim, dict):
+        return False
+    text = evidence.get(claim.get("evidence_id"))
     if text is None:
         return False
-    value = claim["value"].strip().replace(",", "")
+    value = claim_text(claim).replace(",", "")
+    if not value:
+        return False
     if re.fullmatch(r"-?\d+(\.\d+)?", value):
         return any(abs(float(n) - float(value)) < 0.006 for n in re.findall(r"-?\d+(?:\.\d+)?", text))
     return value.lower() in text.lower()
