@@ -9,6 +9,8 @@ peer-rate tool, the two procedure lines, and the forced Reviewer follow-up.
 v_conflict adds the "flag above 2x median" line the risk gate is meant to catch.
 v_clear treats a weekend, off-hours, or late flag as a false alarm unless the
 matching peer ratio is above the median, and quotes that ratio in the claim.
+v_account keeps that clearance unless an account has fewer than 30 lines or a
+related entry differs in amount and shares no account.
 """
 import argparse
 import json
@@ -38,7 +40,9 @@ RATE_FOR_RULE = {
     "J3_very_delayed_gt29d": "delay_gt29_rate",
 }
 CLEARANCE_RATIO = 1.0
-ALIASES = {"v2": "v0", "v3": "v_peer", "v4": "v_clear"}
+ALIASES = {"v2": "v0", "v3": "v_peer", "v4": "v_clear", "v5": "v_account"}
+RARE_ACCOUNT_LINES = 30
+LINK_AMOUNT_GAP = 1.0
 
 
 def resolve_harness(name):
@@ -227,6 +231,54 @@ def overturn_clearance(finding, rows, evidence_id):
     return updated
 
 
+def append_forced(ledger, case, evidence, trace, name, args):
+    for step in trace:
+        if step["tool"] == name and step.get("args") == args:
+            return step["evidence_id"], json.loads(evidence[step["evidence_id"]])
+    ev = f"EV-{len(evidence)}"
+    result = harness_tools.call(ledger, name, args, case)
+    if result is None:
+        result = {"error": f"{name} is not available"}
+    payload = {"evidence_id": ev, **result}
+    evidence[ev] = json.dumps(payload, default=str)
+    trace.append({"tool": name, "args": args, "evidence_id": ev, "forced": True})
+    return ev, payload
+
+
+def other_signal(evidence, trace):
+    """A rare account or a broken link, which a normal timing rate does not explain."""
+    notes = []
+    for step in trace:
+        if step["tool"] not in ("account_rarity", "linkage_check"):
+            continue
+        payload = json.loads(evidence[step["evidence_id"]])
+        if step["tool"] == "account_rarity":
+            lines = payload.get("lines")
+            if lines is not None and int(lines) < RARE_ACCOUNT_LINES:
+                notes.append((step["evidence_id"], str(lines), f"{payload.get('gl_account')} has {lines} lines"))
+        if step["tool"] == "linkage_check":
+            for comp in payload.get("comparisons") or []:
+                try:
+                    gap = float(comp.get("amount_gap") or 0)
+                except (TypeError, ValueError):
+                    gap = 0.0
+                shared = comp.get("shared_accounts") or []
+                if gap > LINK_AMOUNT_GAP and not shared:
+                    notes.append((step["evidence_id"], str(comp.get("amount_gap")),
+                                  f"{comp.get('entry_id')} amount gap {comp.get('amount_gap')}"))
+    return notes
+
+
+def hold_exception(finding, evidence_id, quoted, note):
+    claim = {"claim": quoted, "value": quoted, "evidence_id": evidence_id}
+    updated = dict(finding)
+    updated["verdict"] = "audit_exception"
+    updated["risk_type"] = "other"
+    updated["claims"] = [claim] + list(finding.get("claims") or [])
+    updated["reasoning"] = (note + " " + str(finding.get("reasoning") or "")).strip()
+    return updated
+
+
 def ask_finding(base_url, model, messages, content):
     messages.append({"role": "user", "content": content})
     resp = post(base_url, {"model": model, "messages": messages, "temperature": 0, "max_tokens": 800,
@@ -290,8 +342,36 @@ def run_case(ledger, case, base_url, model, harness):
     rules = set(ledger.rules[case])
     timing = bool(rules & TIMING_RULES)
     used_peer = any(step["tool"] == "peer_rate" for step in trace)
-    clearance = {"reviewed": False, "model_verdict": finding["verdict"], "overturned": False, "ratios": {}}
-    if harness["middleware"].get("force_peer_rate") and finding["verdict"] == "false_alarm" and timing and not used_peer:
+    clearance = {"reviewed": False, "model_verdict": finding["verdict"], "overturned": False, "held": False, "ratios": {}}
+    held_verdict = None
+    if harness["middleware"].get("hold_for_other_signal") and timing:
+        case_view = ledger.show(case, with_user=True)
+        accounts = sorted({line["gl_account"] for line in case_view["lines"]})
+        for account in accounts:
+            append_forced(ledger, case, evidence, trace, "account_rarity", {"gl_account": account})
+        append_forced(ledger, case, evidence, trace, "linkage_check", {})
+        notes = other_signal(evidence, trace)
+        if notes and finding["verdict"] == "false_alarm":
+            evidence_id, quoted, note = notes[0]
+            shown = "; ".join(item[2] for item in notes)
+            try:
+                finding = ask_finding(
+                    base_url, model, messages,
+                    "Reviewer follow-up. The timing rate is not the whole case. "
+                    f"Evidence: {shown}. Keep audit_exception when an account has fewer than 30 lines, "
+                    "or a related entry has an amount gap above 1 and no shared account. "
+                    "Otherwise keep false_alarm. Quote the line count or the amount gap. Return the JSON finding.",
+                )
+            except (ValueError, json.JSONDecodeError, RuntimeError):
+                pass
+            clearance["model_verdict"] = finding["verdict"]
+            if finding["verdict"] == "false_alarm":
+                finding = hold_exception(finding, evidence_id, quoted, "Hold: " + note + ".")
+                clearance["held"] = True
+                held_verdict = "audit_exception"
+        elif notes:
+            held_verdict = finding["verdict"]
+    if harness["middleware"].get("force_peer_rate") and finding["verdict"] == "false_alarm" and timing and not used_peer and not clearance["held"]:
         ev, _payload = peer_snapshot(ledger, case, evidence, trace)
         finding = ask_finding(
             base_url, model, messages,
@@ -301,7 +381,8 @@ def run_case(ledger, case, base_url, model, harness):
             "Return the JSON finding.",
         )
         clearance["model_verdict"] = finding["verdict"]
-    if harness["middleware"].get("force_clearance") and finding["verdict"] == "audit_exception" and timing:
+    if (harness["middleware"].get("force_clearance") and finding["verdict"] == "audit_exception" and timing
+            and not clearance["held"] and not (harness["middleware"].get("hold_for_other_signal") and other_signal(evidence, trace))):
         ev, payload = peer_snapshot(ledger, case, evidence, trace)
         rows = matched_rates(payload, rules)
         shown = ", ".join(
@@ -339,9 +420,12 @@ def run_case(ledger, case, base_url, model, harness):
                     "Your claims are not copied from the evidence. Reply again. Each claim text must be a "
                     "number that appears in a tool result, and evidence_id must be that result's id.",
                 )
-                if clearance["overturned"]:
-                    retry["verdict"] = "false_alarm"
-                    retry["risk_type"] = "none"
+                if clearance["overturned"] or clearance["held"] or held_verdict:
+                    retry["verdict"] = finding["verdict"]
+                    retry["risk_type"] = finding.get("risk_type", "other")
+                elif harness["middleware"].get("hold_for_other_signal"):
+                    retry["verdict"] = finding["verdict"]
+                    retry["risk_type"] = finding.get("risk_type", "other")
                 if any(traceable(claim, evidence) for claim in retry["claims"]):
                     finding = retry
             except (ValueError, json.JSONDecodeError, RuntimeError):
@@ -394,7 +478,7 @@ if __name__ == "__main__":
     parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     parser.add_argument("--model", default="qwen")
     parser.add_argument("--harness", default="v0",
-                        choices=["v0", "v2", "v3", "v4", "v_peer", "v_share", "v_conflict", "v_clear"])
+                        choices=["v0", "v2", "v3", "v4", "v5", "v_peer", "v_share", "v_conflict", "v_clear", "v_account"])
     parser.add_argument("--n", type=int, default=48)
     parser.add_argument("--slice", action="store_true", help="frozen 3-per-marking plus 24 normals, seed 6220")
     parser.add_argument("--cases", default=None)

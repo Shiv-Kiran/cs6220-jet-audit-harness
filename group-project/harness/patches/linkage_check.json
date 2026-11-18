@@ -1,0 +1,9 @@
+{
+  "id": "linkage_check",
+  "root_cause": "skill_missing",
+  "harness_dim": "T",
+  "target_cluster": "broken_link",
+  "evidence": "Timing clearance drops exceptions whose related entry has a different amount and no account in common. The comparison is left to a free-form reading of the related lines.",
+  "op": "add_tool",
+  "tool": "linkage_check"
+}

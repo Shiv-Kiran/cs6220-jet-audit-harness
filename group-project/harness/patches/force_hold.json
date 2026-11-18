@@ -1,0 +1,9 @@
+{
+  "id": "force_hold",
+  "root_cause": "middleware_mismatch",
+  "harness_dim": "Mid",
+  "target_cluster": "rare_account",
+  "evidence": "The clearance follow-up orders a false alarm whenever the timing ratio is at or below the median, including when the account or the related entry is the exception.",
+  "op": "set_middleware",
+  "middleware": {"hold_for_other_signal": true}
+}

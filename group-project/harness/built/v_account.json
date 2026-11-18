@@ -1,0 +1,37 @@
+{
+  "id": "v_account",
+  "procedure": [
+    "A consistent invoice, payment, tax, and description does not clear an entry whose journal-entry test fired because of who posted it or when it was posted.",
+    "Close to peers means close to the median from peer_rate, not the maximum. A handful of earlier occurrences can themselves be exceptions.",
+    "A weekend, off-hours, or late posting is a false alarm unless peer_rate shows ratio_to_median greater than 1 for the rate that matches the fired test. A rate at or below the median is not evidence of an exception. A claim must quote that ratio, or another number copied from the cited evidence, rather than a sentence.",
+    "A timing rate at or below the peer median clears only the timing concern. Keep audit_exception when account_rarity shows an account with fewer than 30 lines as of this entry, or when linkage_check shows a related entry with an amount gap above 1 and no shared account. A claim must quote that line count or amount gap."
+  ],
+  "tools": [
+    "user_profile",
+    "account_profile",
+    "user_account_frequency",
+    "amount_percentile",
+    "related_entries",
+    "peer_rate",
+    "account_rarity",
+    "linkage_check"
+  ],
+  "enrich_user_profile": true,
+  "middleware": {
+    "force_peer_rate": true,
+    "force_clearance": true,
+    "hold_for_other_signal": true
+  },
+  "applied": [
+    "peer_rate",
+    "money_trail",
+    "typical_peer",
+    "force_reviewer",
+    "clear_unless_peer",
+    "force_clearance",
+    "account_rarity",
+    "linkage_check",
+    "keep_other_signal",
+    "force_hold"
+  ]
+}

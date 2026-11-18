@@ -4,7 +4,7 @@ import re
 OPS = {"add_procedure", "add_tool", "set_middleware"}
 CAUSES = {"prompt_ambiguity", "tool_schema_error", "skill_missing", "middleware_mismatch", "agent_error"}
 DIMS = {"P", "T", "S", "Mid"}
-MIDDLEWARE_KEYS = {"force_peer_rate", "force_clearance"}
+MIDDLEWARE_KEYS = {"force_peer_rate", "force_clearance", "hold_for_other_signal"}
 TOOLS = {"peer_rate", "conditional_share", "linkage_check", "account_rarity"}
 
 # The filter may name the leaked fields. Patch text may not.

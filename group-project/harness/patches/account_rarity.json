@@ -1,0 +1,9 @@
+{
+  "id": "account_rarity",
+  "root_cause": "skill_missing",
+  "harness_dim": "T",
+  "target_cluster": "rare_account",
+  "evidence": "Timing clearance drops exceptions whose accounts have almost no history. The line count of each account is not a required check before a clearance.",
+  "op": "add_tool",
+  "tool": "account_rarity"
+}

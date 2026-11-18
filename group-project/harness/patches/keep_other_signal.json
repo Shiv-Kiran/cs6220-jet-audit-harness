@@ -1,0 +1,9 @@
+{
+  "id": "keep_other_signal",
+  "root_cause": "prompt_ambiguity",
+  "harness_dim": "P",
+  "target_cluster": "rare_account",
+  "evidence": "A timing rate at or below the median is treated as a clearance of the whole entry. Exceptions remain when an account has fewer than 30 lines, or a related entry differs in amount and shares no account.",
+  "op": "add_procedure",
+  "text": "A timing rate at or below the peer median clears only the timing concern. Keep audit_exception when account_rarity shows an account with fewer than 30 lines as of this entry, or when linkage_check shows a related entry with an amount gap above 1 and no shared account. A claim must quote that line count or amount gap."
+}

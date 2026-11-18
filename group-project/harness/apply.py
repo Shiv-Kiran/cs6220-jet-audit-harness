@@ -15,6 +15,8 @@ BUNDLES = {
     "v_share": ["peer_rate", "money_trail", "typical_peer", "force_reviewer", "conditional_share"],
     "v_conflict": ["peer_rate", "money_trail", "typical_peer", "force_reviewer", "weekend_multiple"],
     "v_clear": ["peer_rate", "money_trail", "typical_peer", "force_reviewer", "clear_unless_peer", "force_clearance"],
+    "v_account": ["peer_rate", "money_trail", "typical_peer", "force_reviewer", "clear_unless_peer", "force_clearance",
+                  "account_rarity", "linkage_check", "keep_other_signal", "force_hold"],
 }
 
 
