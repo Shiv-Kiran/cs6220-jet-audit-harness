@@ -1,6 +1,5 @@
 #!/bin/bash
 #SBATCH -J audit-smoke
-#SBATCH -A coc
 #SBATCH -p ice-gpu
 #SBATCH -N 1
 #SBATCH -c 8

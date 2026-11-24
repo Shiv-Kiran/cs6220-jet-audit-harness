@@ -1,6 +1,5 @@
 #!/bin/bash
 #SBATCH -J audit-repeat
-#SBATCH -A coc
 #SBATCH -p ice-gpu
 #SBATCH -N 1
 #SBATCH -c 8
@@ -9,7 +8,7 @@
 #SBATCH -t 16:00:00
 #SBATCH -o logs/%x-%j.out
 # Full ledger-B sample (sample_main, 2,002 cases), same model and settings as job_ice_full.sh.
-#   1. v_account once                -> runs/<TAG>_v5_full.jsonl
+#   1. v_peer once                   -> runs/<TAG>_v3_full.jsonl
 #   2. v0 twice more (runs 2 and 3)  -> runs/<TAG>_v0_full_r2.jsonl, _r3.jsonl
 # Run 1 of v0 is the committed runs/<TAG>_v0_full.jsonl. A case is stable only if
 # all three v0 runs got it right; the three runs also measure run-to-run noise.
@@ -70,8 +69,9 @@ run() {  # harness, output file
   echo "=== $1 done: $(wc -l < "$2") cases  $(date)"
 }
 
-# v_account first: it is the gate decision. The v0 repeats only refine the stable set.
-run v_account "runs/${TAG}_v5_full.jsonl"
+# v_peer first: it is the round-1 patch, so it is gated against v0 before any bundle
+# that stacks on it (v_clear, v_account). The v0 repeats only refine the stable set.
+run v_peer "runs/${TAG}_v3_full.jsonl"
 run v0 "runs/${TAG}_v0_full_r2.jsonl"
 run v0 "runs/${TAG}_v0_full_r3.jsonl"
 echo DONE
