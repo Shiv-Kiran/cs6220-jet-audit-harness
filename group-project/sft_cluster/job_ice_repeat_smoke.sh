@@ -32,12 +32,6 @@ module load python/3.12.5 cuda/12.6.1
 nvidia-smi -L
 MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
 echo "GPU memory MiB: $MEM"
-WORK=${SLURM_TMPDIR:-/tmp}/audit-$SLURM_JOB_ID
-mkdir -p "$WORK"
-python3 -m venv "$WORK/venv"
-source "$WORK/venv/bin/activate"
-pip install -q -U pip
-pip install -q pandas pyarrow numpy
 if [ "$MEM" -ge 40000 ]; then
   MODEL=Qwen/Qwen2.5-32B-Instruct-AWQ
   MAXLEN=8192
@@ -46,12 +40,30 @@ else
   exit 1
 fi
 echo "MODEL $MODEL"
-export HF_HOME="$WORK/hf"
-pip install -q vllm
+# Persistent cache: the venv and the model download (about 19 GB) happen once, in the
+# first job, not in every job. Override with: AUDIT_CACHE=/some/path sbatch ...
+# The lock makes a second job wait while the first one installs.
+CACHE=${AUDIT_CACHE:-$HOME/scratch/audit-cache}
+mkdir -p "$CACHE"
+export HF_HOME="$CACHE/hf"
+(
+  flock 9
+  if [ ! -f "$CACHE/venv/.ready" ]; then
+    echo "installing the venv into $CACHE/venv"
+    rm -rf "$CACHE/venv"
+    python3 -m venv "$CACHE/venv"
+    "$CACHE/venv/bin/pip" install -q -U pip
+    "$CACHE/venv/bin/pip" install -q pandas pyarrow numpy vllm
+    touch "$CACHE/venv/.ready"
+  fi
+) 9>"$CACHE/.install.lock"
+source "$CACHE/venv/bin/activate"
+python -c "import vllm; print('vllm', vllm.__version__)"
+VLLM_LOG=logs/vllm-$SLURM_JOB_ID.log
 python -m vllm.entrypoints.openai.api_server \
   --model "$MODEL" --max-model-len "$MAXLEN" --gpu-memory-utilization 0.90 \
   --port 8000 --enable-auto-tool-choice --tool-call-parser hermes \
-  > "$WORK/vllm.log" 2>&1 &
+  > "$VLLM_LOG" 2>&1 &
 VPID=$!
 trap 'kill $VPID 2>/dev/null || true' EXIT
 for i in $(seq 1 180); do
@@ -60,7 +72,7 @@ for i in $(seq 1 180); do
     break
   fi
   if ! kill -0 $VPID 2>/dev/null; then
-    echo "vLLM exited"; tail -80 "$WORK/vllm.log"; exit 1
+    echo "vLLM exited"; tail -80 "$VLLM_LOG"; exit 1
   fi
   sleep 10
 done
