@@ -60,14 +60,21 @@ export HF_HOME="$CACHE/hf"
 source "$CACHE/venv/bin/activate"
 python -c "import vllm; print('vllm', vllm.__version__)"
 VLLM_LOG=logs/vllm-$SLURM_JOB_ID.log
+# A free port for this job. A shared node can already have another server on 8000,
+# which answers /v1/models and makes every request fail with "model does not exist".
+PORT=$(python -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+BASE_URL=http://127.0.0.1:$PORT/v1
+echo "vLLM port $PORT"
+# Ready means this server lists this model, not just that something answers.
+ready() { curl -sf "$BASE_URL/models" 2>/dev/null | grep -q "\"$MODEL\""; }
 python -m vllm.entrypoints.openai.api_server \
   --model "$MODEL" --max-model-len "$MAXLEN" --gpu-memory-utilization 0.90 \
-  --port 8000 --enable-auto-tool-choice --tool-call-parser hermes \
+  --port "$PORT" --enable-auto-tool-choice --tool-call-parser hermes \
   > "$VLLM_LOG" 2>&1 &
 VPID=$!
 trap 'kill $VPID 2>/dev/null || true' EXIT
 for i in $(seq 1 180); do
-  if curl -sf http://127.0.0.1:8000/v1/models >/dev/null; then
+  if ready; then
     echo "server ready after ${i}0s"
     break
   fi
@@ -76,12 +83,17 @@ for i in $(seq 1 180); do
   fi
   sleep 10
 done
-curl -sf http://127.0.0.1:8000/v1/models >/dev/null
+if ! ready; then
+  echo "vLLM did not list $MODEL on port $PORT"; tail -80 "$VLLM_LOG"; exit 1
+fi
 
 run() {  # harness, output file
   echo "=== $1 -> $2  $(date)"
-  python agent/probe_openai.py run --ledger B --base-url http://127.0.0.1:8000/v1 \
+  python agent/probe_openai.py run --ledger B --base-url "$BASE_URL" \
     --model "$MODEL" --harness "$1" --cases runs/smoke/cases.txt --workers 4 --out "$2"
+  if [ ! -s "$2" ]; then
+    echo "=== $1 wrote no results to $2; stopping"; exit 1
+  fi
   echo "=== $1 done: $(wc -l < "$2") cases  $(date)"
 }
 
