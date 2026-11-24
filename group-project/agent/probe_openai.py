@@ -3,6 +3,11 @@
   python3 agent/probe_openai.py run --ledger B --base-url http://127.0.0.1:8000/v1 \\
       --model MODEL --harness v0 --slice --out runs/qwen_v0.jsonl
   python3 agent/probe_openai.py run --harness v_peer --cases runs/slice_B_48.txt --out runs/qwen_v_peer.jsonl
+  python3 agent/probe_openai.py run --patches peer_rate,money_trail,typical_peer,force_reviewer,clear_unless_peer \
+      --cases runs/slice_B_48.txt --out runs/qwen_candidate.jsonl
+
+Every record stores the applied patch list ("patches"), which harness/loop.py
+checks before it gates a run.
 
 Bundles live in harness/apply.py. v0 is the static Investigator. v_peer adds the
 peer-rate tool, the two procedure lines, and the forced Reviewer follow-up.
@@ -29,7 +34,7 @@ from probe import Ledger, PROMPTS, TOOLS, score, traceable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
-from apply import load_bundle
+from apply import compose, load_bundle
 import tools as harness_tools
 
 TIMING_RULES = {"J3_delayed_10_29d", "J3_very_delayed_gt29d", "J4_non_working_hours", "J4_weekend"}
@@ -45,8 +50,16 @@ RARE_ACCOUNT_LINES = 30
 LINK_AMOUNT_GAP = 1.0
 
 
-def resolve_harness(name):
+def resolve_harness(name, patches=None):
+    """A named bundle, or, with patches, exactly that patch list on top of the base."""
+    if patches is not None:
+        return compose(patches)
     return load_bundle(ALIASES.get(name, name))
+
+
+def parse_patches(text):
+    """--patches "a,b,c" -> [a, b, c]; an empty string is the base harness (v0)."""
+    return [name.strip() for name in text.split(",") if name.strip()]
 
 
 def chat_tools(harness):
@@ -434,11 +447,12 @@ def run_case(ledger, case, base_url, model, harness):
             "clearance": clearance,
             "tokens": {"input": 0, "cached": 0, "output": 0, "reasoning": 0},
             "cost_usd": 0.0, "latency_s": round(time.time() - started, 1), "evidence": evidence,
-            "service_tier": "local", "prompt": "v2", "effort": "none", "harness": harness["id"], "model": model}
+            "service_tier": "local", "prompt": "v2", "effort": "none", "harness": harness["id"],
+            "patches": list(harness["applied"]), "model": model}
 
 
 def run(args):
-    harness = resolve_harness(args.harness)
+    harness = resolve_harness(args.harness, parse_patches(args.patches) if args.patches is not None else None)
     print(f"harness {harness['id']} applied={harness['applied']}", flush=True)
     ledger = Ledger(args.ledger)
     if args.slice:
@@ -477,8 +491,12 @@ if __name__ == "__main__":
     parser.add_argument("--ledger", default="B")
     parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
     parser.add_argument("--model", default="qwen")
-    parser.add_argument("--harness", default="v0",
-                        choices=["v0", "v2", "v3", "v4", "v5", "v_peer", "v_share", "v_conflict", "v_clear", "v_account"])
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--harness", default="v0",
+                       choices=["v0", "v2", "v3", "v4", "v5", "v_peer", "v_share", "v_conflict", "v_clear", "v_account"])
+    which.add_argument("--patches", default=None,
+                       help="comma-separated patch ids applied in order on the base harness, e.g. "
+                            "peer_rate,money_trail; the loop uses this to run accepted patches plus one proposal")
     parser.add_argument("--n", type=int, default=48)
     parser.add_argument("--slice", action="store_true", help="frozen 3-per-marking plus 24 normals, seed 6220")
     parser.add_argument("--cases", default=None)

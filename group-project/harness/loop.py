@@ -5,6 +5,11 @@ list for the largest cluster, or abstains. A proposal is admitted only when a
 rerun of the same cases passes the performance gate and the risk-aware gate.
 Accepted patches compose in order. A rejected patch leaves the harness as it was.
 
+The loop keeps one list, accepted. Each candidate is compose(accepted + proposal),
+run with agent/probe_openai.py --patches. A run is gated only if the patch list it
+recorded is exactly accepted + proposal, so a rejected patch can never come back
+inside a later run, and each decision is about one proposal.
+
 propose() is a code critic. A model critic can replace it later. It must return
 patch ids from harness/patches, or an abstention. It must not return free text.
 """
@@ -24,6 +29,14 @@ from probe import traceable
 from whitelist import validate
 
 PATCHES = Path(__file__).resolve().parent / "patches"
+RUNS = ROOT / "runs"
+TAG = "Qwen_Qwen2.5-32B-Instruct-AWQ"
+# Planned proposals in order: (name, patch list, run suffix). The v_peer and v_clear
+# runs are the pre-built bundles; each qualifies only while it equals accepted + proposal.
+ROUNDS = [
+    ("v_peer", ["peer_rate", "money_trail", "typical_peer", "force_reviewer"], "v3_full"),
+    ("clearance", ["clear_unless_peer", "force_clearance"], "v4_full"),
+]
 MIN_CLUSTER = 10
 
 # Markings a patch is allowed to name as its target. The patch text itself cannot.
@@ -52,15 +65,35 @@ def load_patch(patch_id):
     return validate(patch)
 
 
+def record_patches(record):
+    """The patch list a run record was made with.
+
+    Records from probe_openai.py store it as "patches". Older records store only
+    the bundle name, so the list comes from BUNDLES.
+    """
+    if "patches" in record:
+        return list(record["patches"])
+    name = record.get("harness")
+    if name in BUNDLES:
+        return list(BUNDLES[name])
+    raise ValueError(f"{record.get('entry_id')}: no patch list and unknown harness {name!r}")
+
+
 def load_run(path, ledger):
-    """Gate rows for one jsonl run, plus the untraceable-claim rate."""
+    """Gate rows for one jsonl run, the untraceable-claim rate, and the run's patch list."""
     labels = pd.read_parquet(ROOT / "data" / "heldout" / ledger / "labels.parquet").set_index("entry_id")
     rows = []
     bad = seen = 0
+    patches = None
     for line in Path(path).read_text().splitlines():
         if not line.strip():
             continue
         record = json.loads(line)
+        used = record_patches(record)
+        if patches is None:
+            patches = used
+        elif used != patches:
+            raise ValueError(f"{path}: records were made with different patch lists: {patches} and {used}")
         finding = record["finding"]
         evidence = record.get("evidence") or {}
         for claim in finding.get("claims") or []:
@@ -75,7 +108,7 @@ def load_run(path, ledger):
             "marking": int(label["marking"]),
         })
     rate = bad / seen if seen else 0.0
-    return rows, rate
+    return rows, rate, patches or []
 
 
 def cluster_misses(rows):
@@ -127,9 +160,13 @@ def stable_ids(rows):
     return {row["entry_id"] for row in rows if row["flag"] == (row["label"] == 1)}
 
 
-def admit(base_rows, new_rows, patch_ids, base_untraceable=0.0, new_untraceable=0.0, stable=None):
-    """Validate the patches, then accept the rerun only if the risk gate passes."""
-    patches = [load_patch(patch_id) for patch_id in patch_ids]
+def admit(base_rows, new_rows, proposal, base_untraceable=0.0, new_untraceable=0.0, stable=None):
+    """Validate the proposal, then accept the rerun only if the risk gate passes.
+
+    proposal is the one patch list this step adds. Target types come from it alone,
+    not from the patches the current harness already has.
+    """
+    patches = [load_patch(patch_id) for patch_id in proposal]
     base, new = _prepare(base_rows, new_rows, target_marks(patches), stable if stable is not None else stable_ids(base_rows))
     report = decide(base, new, base_untraceable, new_untraceable)
     report["patches"] = [patch["id"] for patch in patches]
@@ -138,22 +175,63 @@ def admit(base_rows, new_rows, patch_ids, base_untraceable=0.0, new_untraceable=
     return report
 
 
-def evolve(base_rows, base_untraceable, steps, stable=None):
-    """Admit steps in order. A rejected step does not become the next baseline.
+def run_mismatch(run_patches, accepted, proposal):
+    """Why a run can't be gated as compose(accepted + proposal), or None if it can.
 
-    Each step is {"patches": [ids], "rows": rows, "untraceable": rate}. The
-    stable-correct set stays the original baseline for every step.
+    run_patches is the patch list the run recorded (record_patches). accepted is
+    what the loop has admitted so far, in order; proposal is what this step adds.
+    Returning a reason refuses the step: it is reported, not gated, and changes
+    nothing. This is what keeps a rejected patch from coming back inside a later
+    pre-built bundle (v_account still contains v_clear's two patches).
+    """
+    if not proposal:
+        return "empty proposal: an abstention has nothing to gate"
+    repeated = [name for name in proposal if name in accepted]
+    if repeated:
+        return f"proposal repeats accepted patches {repeated}"
+    expected = list(accepted) + list(proposal)
+    run_patches = list(run_patches)
+    if run_patches == expected:
+        return None
+    extra = [name for name in run_patches if name not in expected]
+    missing = [name for name in expected if name not in run_patches]
+    if extra or missing:
+        parts = []
+        if extra:
+            parts.append(f"contains {extra}, which are not accepted or proposed")
+        if missing:
+            parts.append(f"lacks {missing}")
+        return "run " + " and ".join(parts)
+    # Same patches, different order: procedure lines reach the prompt in a different order.
+    return f"run applies the patches in a different order: {run_patches}, expected {expected}"
+
+
+def evolve(base_rows, base_untraceable, steps, stable=None, base_patches=()):
+    """Admit steps in order. A rejected step changes nothing.
+
+    Each step is {"proposal": [ids], "rows": rows, "untraceable": rate,
+    "run_patches": [ids]}: the one patch list the step adds, and the run of
+    compose(accepted + proposal). run_patches is the list the run recorded; a step
+    whose run_patches is not accepted + proposal is refused without gating.
+    The stable-correct set stays the original baseline for every step.
     """
     frozen = stable if stable is not None else stable_ids(base_rows)
     current_rows = base_rows
     current_rate = base_untraceable
-    accepted = []
+    accepted = list(base_patches)
     reports = []
     for step in steps:
-        report = admit(current_rows, step["rows"], step["patches"], current_rate, step["untraceable"], frozen)
+        proposal = list(step["proposal"])
+        reason = run_mismatch(step["run_patches"], accepted, proposal)
+        if reason:
+            reports.append({"patches": proposal, "accepted": False, "refused": reason})
+            continue
+        report = admit(current_rows, step["rows"], proposal, current_rate, step["untraceable"], frozen)
+        report["refused"] = None
+        report["untraceable_base"] = current_rate
         reports.append(report)
         if report["accepted"]:
-            accepted.extend(report["patches"])
+            accepted.extend(proposal)
             current_rows = step["rows"]
             current_rate = step["untraceable"]
     harness = compose(accepted)
@@ -175,6 +253,23 @@ def _toy():
     report = admit(base, new, ["weekend_multiple"])
     if report["accepted"] or not report["disagreement"]:
         raise SystemExit("toy patch was accepted or the gates did not disagree")
+    # After weekend_multiple is rejected, a run that still contains it is refused,
+    # and a run of exactly the next proposal is gated.
+    result = evolve(base, 0.0, [
+        {"proposal": ["weekend_multiple"], "rows": new, "untraceable": 0.0, "run_patches": ["weekend_multiple"]},
+        {"proposal": ["clear_unless_peer"], "rows": base, "untraceable": 0.0,
+         "run_patches": ["weekend_multiple", "clear_unless_peer"]},
+        {"proposal": ["clear_unless_peer"], "rows": base, "untraceable": 0.0, "run_patches": ["clear_unless_peer"]},
+    ])
+    first, stale, fresh = result["reports"]
+    if first["refused"] or first["accepted"]:
+        raise SystemExit("the rejected toy patch was refused or accepted")
+    if not stale["refused"]:
+        raise SystemExit("a run containing a rejected patch was gated")
+    if fresh["refused"]:
+        raise SystemExit(f"a run of exactly the proposal was refused: {fresh['refused']}")
+    if result["accepted"]:
+        raise SystemExit(f"toy loop admitted {result['accepted']}")
     from whitelist import validate
     leaked = json.loads((Path(__file__).resolve().parent / "fixtures" / "leak_user.json").read_text())
     try:
@@ -185,6 +280,9 @@ def _toy():
 
 
 def _print_report(title, report):
+    if report.get("refused"):
+        print(f"{title}: refused, not gated: {report['refused']}")
+        return
     base, new = report["base"], report["new"]
     print(
         f"{title}: accepted={report['accepted']} performance={report['performance_accept']} "
@@ -202,13 +300,11 @@ def main():
     toy = _toy()
     _print_report("toy conflict patch", toy)
 
-    base_path = ROOT / "runs" / "Qwen_Qwen2.5-32B-Instruct-AWQ_v0_full.jsonl"
-    new_path = ROOT / "runs" / "Qwen_Qwen2.5-32B-Instruct-AWQ_v4_full.jsonl"
-    if not base_path.exists() or not new_path.exists():
-        print("full ledger-B runs are not on disk; critic and admission skipped")
+    base_path = RUNS / f"{TAG}_v0_full.jsonl"
+    if not base_path.exists():
+        print("full ledger-B v0 run is not on disk; critic and admission skipped")
         return
-    base_rows, base_rate = load_run(base_path, "B")
-    new_rows, new_rate = load_run(new_path, "B")
+    base_rows, base_rate, base_patches = load_run(base_path, "B")
     proposal = propose(base_rows)
     if proposal["abstain"]:
         print(f"critic abstains: {proposal['abstain']}")
@@ -217,14 +313,23 @@ def main():
             f"critic: marking {proposal['marking']} misses {proposal['misses']}/{proposal['n']}, "
             f"proposes {', '.join(proposal['patches'])}"
         )
-    # v4 is the measured clearance bundle, not whatever the critic just proposed.
-    result = evolve(base_rows, base_rate, [{
-        "patches": list(BUNDLES["v_clear"]),
-        "rows": new_rows,
-        "untraceable": new_rate,
-    }])
-    _print_report("admit v_clear against static v0", result["reports"][0])
-    print(f"  untraceable {base_rate:.3f} -> {new_rate:.3f}")
+    # The planned proposals, in order, with the run that measured each candidate.
+    # Each run must be compose(accepted + proposal); a pre-built bundle run only
+    # qualifies while every earlier proposal was accepted.
+    steps = []
+    for name, step_proposal, suffix in ROUNDS:
+        path = RUNS / f"{TAG}_{suffix}.jsonl"
+        if not path.exists():
+            print(f"{name}: {path.name} is not on disk; later rounds wait for it")
+            break
+        rows, rate, run_patches = load_run(path, "B")
+        steps.append({"name": name, "proposal": step_proposal, "rows": rows, "untraceable": rate,
+                      "run_patches": run_patches})
+    result = evolve(base_rows, base_rate, steps, base_patches=base_patches)
+    for step, report in zip(steps, result["reports"]):
+        _print_report(f"{step['name']} ({', '.join(step['proposal'])})", report)
+        if not report.get("refused"):
+            print(f"  untraceable {report['untraceable_base']:.3f} -> {step['untraceable']:.3f}")
     print(f"accepted harness: {result['harness']['id']}")
 
 
