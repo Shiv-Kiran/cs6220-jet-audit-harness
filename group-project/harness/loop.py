@@ -202,20 +202,27 @@ def noise_floor(runs):
     return rates
 
 
-def admit(base_rows, new_rows, proposal, base_untraceable=0.0, new_untraceable=0.0, stable=None, prevalence=None):
-    """Validate the proposal, then accept the rerun only if the risk gate passes.
+RULES = ("risk", "performance")
+
+
+def admit(base_rows, new_rows, proposal, base_untraceable=0.0, new_untraceable=0.0, stable=None, prevalence=None,
+          rule="risk"):
+    """Validate the proposal, then accept the rerun if the rule's gate passes.
 
     proposal is the one patch list this step adds. Target types come from it alone,
     not from the patches the current harness already has. prevalence defaults to
-    ledger A's candidate anomaly rate.
+    ledger A's candidate anomaly rate. rule is "risk" (the harness we keep) or
+    "performance" (the branch a performance-only gate would have built).
     """
+    if rule not in RULES:
+        raise ValueError(f"rule must be one of {RULES}, not {rule!r}")
     patches = [load_patch(patch_id) for patch_id in proposal]
     base, new = _prepare(base_rows, new_rows, target_marks(patches), stable if stable is not None else stable_ids(base_rows))
     if prevalence is None:
         prevalence = candidate_prevalence()
     report = decide(base, new, base_untraceable, new_untraceable, prevalence)
     report["patches"] = [patch["id"] for patch in patches]
-    report["accepted"] = bool(report["risk_accept"])
+    report["accepted"] = bool(report[f"{rule}_accept"])
     report["target_marks"] = sorted(target_marks(patches))
     return report
 
@@ -251,8 +258,8 @@ def run_mismatch(run_patches, accepted, proposal):
     return f"run applies the patches in a different order: {run_patches}, expected {expected}"
 
 
-def evolve(base_rows, base_untraceable, steps, stable=None, base_patches=()):
-    """Admit steps in order. A rejected step changes nothing.
+def evolve(base_rows, base_untraceable, steps, stable=None, base_patches=(), rule="risk"):
+    """Admit steps in order under one rule. A rejected step changes nothing.
 
     Each step is {"proposal": [ids], "rows": rows, "untraceable": rate,
     "run_patches": [ids]}: the one patch list the step adds, and the run of
@@ -271,7 +278,7 @@ def evolve(base_rows, base_untraceable, steps, stable=None, base_patches=()):
         if reason:
             reports.append({"patches": proposal, "accepted": False, "refused": reason})
             continue
-        report = admit(current_rows, step["rows"], proposal, current_rate, step["untraceable"], frozen)
+        report = admit(current_rows, step["rows"], proposal, current_rate, step["untraceable"], frozen, rule=rule)
         report["refused"] = None
         report["untraceable_base"] = current_rate
         reports.append(report)
@@ -281,7 +288,32 @@ def evolve(base_rows, base_untraceable, steps, stable=None, base_patches=()):
             current_rate = step["untraceable"]
     harness = compose(accepted)
     harness["id"] = "v0" if not accepted else "v_" + "+".join(accepted)
-    return {"accepted": accepted, "reports": reports, "harness": harness}
+    return {"rule": rule, "accepted": accepted, "reports": reports, "harness": harness}
+
+
+def branches(base_rows, base_untraceable, steps, stable=None, base_patches=()):
+    """Evolve the risk branch and the performance branch over the same steps.
+
+    Both start from the same baseline and share every run until the gates first
+    disagree. After that, each branch gates only the runs that equal its own
+    accepted + proposal (run_mismatch), so no step costs a run twice; a branch
+    with no matching run just waits. Returns both results, the first step where
+    they diverge, and the disagreements to confirm on ledger C.
+    """
+    result = {rule: evolve(base_rows, base_untraceable, steps, stable, base_patches, rule) for rule in RULES}
+    diverged = None
+    confirm = []
+    for k, (risk, perf) in enumerate(zip(result["risk"]["reports"], result["performance"]["reports"])):
+        # Up to and including the divergence, both branches made the same comparison.
+        shared = diverged is None
+        if shared and risk["accepted"] != perf["accepted"]:
+            diverged = k
+        for branch, report in (("shared", risk),) if shared else (("risk", risk), ("performance", perf)):
+            if report.get("disagreement") and not report.get("refused"):
+                confirm.append({"step": k, "branch": branch, "patches": report["patches"]})
+    result["diverged_at"] = diverged
+    result["confirm_on_C"] = confirm
+    return result
 
 
 def _toy():
@@ -315,6 +347,21 @@ def _toy():
         raise SystemExit(f"a run of exactly the proposal was refused: {fresh['refused']}")
     if result["accepted"]:
         raise SystemExit(f"toy loop admitted {result['accepted']}")
+    # The performance branch takes weekend_multiple, so the run that also has it is its
+    # next candidate, and the run without it is refused: the mirror image of the risk branch.
+    both = branches(base, 0.0, [
+        {"proposal": ["weekend_multiple"], "rows": new, "untraceable": 0.0, "run_patches": ["weekend_multiple"]},
+        {"proposal": ["clear_unless_peer"], "rows": new, "untraceable": 0.0,
+         "run_patches": ["weekend_multiple", "clear_unless_peer"]},
+        {"proposal": ["clear_unless_peer"], "rows": base, "untraceable": 0.0, "run_patches": ["clear_unless_peer"]},
+    ])
+    perf = both["performance"]["reports"]
+    if both["diverged_at"] != 0 or both["performance"]["accepted"][:1] != ["weekend_multiple"]:
+        raise SystemExit("the performance branch did not take the conflict patch at step 1")
+    if perf[1].get("refused") or not perf[2].get("refused"):
+        raise SystemExit("the performance branch gated the wrong run")
+    if both["confirm_on_C"][:1] != [{"step": 0, "branch": "shared", "patches": ["weekend_multiple"]}]:
+        raise SystemExit(f"the disagreement was not queued for C: {both['confirm_on_C']}")
     # A repeat that gets normal n0 wrong drops it from the stable set; it is noise, not damage.
     repeat = [{**row, "flag": row["entry_id"] == "n0"} for row in base]
     if stable_ids(base, repeat) != stable_ids(base) - {"n0"}:
@@ -398,12 +445,23 @@ def main():
         rows, rate, run_patches = load_run(path, "B")
         steps.append({"name": name, "proposal": step_proposal, "rows": rows, "untraceable": rate,
                       "run_patches": run_patches})
-    result = evolve(base_rows, base_rate, steps, stable=stable, base_patches=base_patches)
-    for step, report in zip(steps, result["reports"]):
-        _print_report(f"{step['name']} ({', '.join(step['proposal'])})", report)
-        if not report.get("refused"):
-            print(f"  untraceable {report['untraceable_base']:.3f} -> {step['untraceable']:.3f}")
-    print(f"accepted harness: {result['harness']['id']}")
+    result = branches(base_rows, base_rate, steps, stable=stable, base_patches=base_patches)
+    diverged = result["diverged_at"]
+    for k, step in enumerate(steps):
+        title = f"{step['name']} ({', '.join(step['proposal'])})"
+        rules = RULES if diverged is not None and k > diverged else RULES[:1]
+        for rule in rules:
+            report = result[rule]["reports"][k]
+            label = f"[{rule} branch] {title}" if len(rules) > 1 else title
+            _print_report(label, report)
+            if not report.get("refused"):
+                print(f"  untraceable {report['untraceable_base']:.3f} -> {step['untraceable']:.3f}")
+        if k == diverged:
+            print("  -> branches diverge here: the performance branch takes this proposal, the risk branch does not")
+    for rule in RULES:
+        print(f"{rule} branch harness: {result[rule]['harness']['id']}")
+    for item in result["confirm_on_C"]:
+        print(f"confirm on C: step {item['step'] + 1} ({item['branch']}) {', '.join(item['patches'])}")
 
 
 if __name__ == "__main__":
