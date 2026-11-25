@@ -27,6 +27,23 @@ def _toy():
     return decide(base, new)
 
 
+def _flag_everything():
+    """Issue #2 item 9: v0's full-B counts against a harness that flags every case.
+    Sample F1 calls that an improvement; prevalence-weighted F1 must not."""
+    def rows(tp, fp):
+        out = [{"entry_id": f"a{i}", "label": 1, "marking": 6, "flag": i < tp} for i in range(802)]
+        out += [{"entry_id": f"n{i}", "label": 0, "marking": 0, "flag": i < fp} for i in range(1200)]
+        return out
+    v0, everything = rows(552, 731), rows(802, 1200)
+    sample = decide(v0, everything)
+    weighted = decide(v0, everything, prevalence=798 / 24329)  # ledger A candidates
+    print(f"flag everything: sample f1 {sample['base']['f1']:.3f} -> {sample['new']['f1']:.3f} "
+          f"f1_up={sample['f1_improved']}; weighted f1 {weighted['base']['f1']:.3f} -> "
+          f"{weighted['new']['f1']:.3f} f1_up={weighted['f1_improved']}")
+    if not sample["f1_improved"] or weighted["f1_improved"]:
+        raise SystemExit("weighted F1 should reject flagging everything; sample F1 accepts it")
+
+
 def _trace_examples():
     """Real ledger-B claims (issue #2 item 8). Evidence is trimmed to the relevant fields."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
@@ -80,6 +97,7 @@ def main():
     if not (report["performance_accept"] and not report["risk_accept"]):
         raise SystemExit("toy patch did not split the gates")
     _trace_examples()
+    _flag_everything()
     built = Path(__file__).resolve().parent / "built"
     built.mkdir(exist_ok=True)
     for name in BUNDLES:

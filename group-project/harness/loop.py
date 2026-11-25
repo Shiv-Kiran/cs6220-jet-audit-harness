@@ -38,6 +38,18 @@ ROUNDS = [
     ("clearance", ["clear_unless_peer", "force_clearance"], "v4_full"),
 ]
 MIN_CLUSTER = 10
+# The gate's F1 weights normals back to the candidate pool's anomaly rate. It is
+# taken from ledger A, never from the ledger being gated.
+PREVALENCE_LEDGER = "A"
+_prevalence = {}
+
+
+def candidate_prevalence(ledger=PREVALENCE_LEDGER):
+    """Anomaly rate among a ledger's JET candidates (A: 798 / 24329 = 0.0328)."""
+    if ledger not in _prevalence:
+        labels = pd.read_parquet(ROOT / "data" / "heldout" / ledger / "labels.parquet")
+        _prevalence[ledger] = float(labels.loc[labels["is_jet_candidate"], "label"].mean())
+    return _prevalence[ledger]
 
 # Markings a patch is allowed to name as its target. The patch text itself cannot.
 CLUSTER_MARKS = {
@@ -160,15 +172,18 @@ def stable_ids(rows):
     return {row["entry_id"] for row in rows if row["flag"] == (row["label"] == 1)}
 
 
-def admit(base_rows, new_rows, proposal, base_untraceable=0.0, new_untraceable=0.0, stable=None):
+def admit(base_rows, new_rows, proposal, base_untraceable=0.0, new_untraceable=0.0, stable=None, prevalence=None):
     """Validate the proposal, then accept the rerun only if the risk gate passes.
 
     proposal is the one patch list this step adds. Target types come from it alone,
-    not from the patches the current harness already has.
+    not from the patches the current harness already has. prevalence defaults to
+    ledger A's candidate anomaly rate.
     """
     patches = [load_patch(patch_id) for patch_id in proposal]
     base, new = _prepare(base_rows, new_rows, target_marks(patches), stable if stable is not None else stable_ids(base_rows))
-    report = decide(base, new, base_untraceable, new_untraceable)
+    if prevalence is None:
+        prevalence = candidate_prevalence()
+    report = decide(base, new, base_untraceable, new_untraceable, prevalence)
     report["patches"] = [patch["id"] for patch in patches]
     report["accepted"] = bool(report["risk_accept"])
     report["target_marks"] = sorted(target_marks(patches))
@@ -290,7 +305,9 @@ def _print_report(title, report):
     )
     print(
         f"  recall {base['recall']:.3f} -> {new['recall']:.3f}  "
-        f"f1 {base['f1']:.3f} -> {new['f1']:.3f}  "
+        f"weighted f1 {base['f1']:.3f} -> {new['f1']:.3f} (prevalence {report['prevalence']:.4f}, "
+        f"fp weight {base['fp_weight']:.1f})  "
+        f"sample f1 {report['base_sample']['f1']:.3f} -> {report['new_sample']['f1']:.3f}  "
         f"stable_flip={report['stable_flip_rate']:.3f}  "
         f"subtype_drop={ {k: round(v, 3) for k, v in report['subtype_recall_drop'].items()} }"
     )
