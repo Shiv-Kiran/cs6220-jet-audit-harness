@@ -13,7 +13,8 @@
 #   LEDGER=A PATCHES= OUT=runs/Qwen_Qwen2.5-32B-Instruct-AWQ_A_v0.jsonl \
 #     sbatch --export=ALL sft_cluster/job_ice_run.sh
 #
-#   LEDGER  A (the critic reads its failures) or B (the gates decide on it)
+#   LEDGER  A (the critic reads its failures), B (the gates decide on it), or
+#           C (a disagreement is rerun here to see if it recurs; C never decides)
 #   PATCHES comma-separated patch ids, in order; empty means v0
 #   OUT     output jsonl; a rerun resumes by skipping entry ids already in it
 #
@@ -24,12 +25,12 @@ cd "${SLURM_SUBMIT_DIR:-$PWD}"
 if [ ! -f agent/probe_openai.py ]; then
   echo "submit from group-project/"; exit 1
 fi
-: "${LEDGER:?set LEDGER=A or LEDGER=B}"
+: "${LEDGER:?set LEDGER=A, B or C}"
 : "${OUT:?set OUT=runs/<file>.jsonl}"
 PATCHES=${PATCHES:-}
 case "$LEDGER" in
-  A|B) ;;
-  *) echo "LEDGER must be A or B, not $LEDGER"; exit 1 ;;
+  A|B|C) ;;
+  *) echo "LEDGER must be A, B or C, not $LEDGER (D is held out)"; exit 1 ;;
 esac
 if [ -z "$PATCHES" ]; then
   WHICH=(--harness v0)
