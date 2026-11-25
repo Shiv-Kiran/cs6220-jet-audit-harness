@@ -37,6 +37,8 @@ ROUNDS = [
     ("v_peer", ["peer_rate", "money_trail", "typical_peer", "force_reviewer"], "v3_full"),
     ("clearance", ["clear_unless_peer", "force_clearance"], "v4_full"),
 ]
+# Repeated runs of the v0 baseline, same setup as v0_full. Used only for the stable set.
+BASELINE_REPEATS = ["v0_full_r2", "v0_full_r3"]
 MIN_CLUSTER = 10
 # The gate's F1 weights normals back to the candidate pool's anomaly rate. It is
 # taken from ledger A, never from the ledger being gated.
@@ -167,9 +169,37 @@ def target_marks(patches):
     return marks
 
 
-def stable_ids(rows):
-    """Cases this baseline got right. Three repeated runs are not required to call the loop."""
-    return {row["entry_id"] for row in rows if row["flag"] == (row["label"] == 1)}
+def stable_ids(*runs):
+    """Cases every baseline run got right.
+
+    Pass repeated runs of the same baseline. With one run, run-to-run noise counts
+    as damage done by the patch: on full B a v0 repeat flips 2.5% of a one-run set,
+    above the 2% stable_ok limit. A set built from two runs leaves the third about 1%.
+    """
+    if not runs:
+        raise ValueError("stable_ids needs at least one run")
+    cases = {row["entry_id"] for row in runs[0]}
+    for rows in runs[1:]:
+        if {row["entry_id"] for row in rows} != cases:
+            raise ValueError("baseline repeats must cover the same cases")
+    right = [{row["entry_id"] for row in rows if row["flag"] == (row["label"] == 1)} for rows in runs]
+    return set.intersection(*right)
+
+
+def noise_floor(runs):
+    """Leave-one-out stable-flip rate of a baseline against itself, one per run.
+
+    For each run: the share of the stable set built from the other runs that this
+    run gets wrong. This is what stable_ok would see from noise alone.
+    """
+    if len(runs) < 2:
+        return []
+    rates = []
+    for k, held in enumerate(runs):
+        stable = stable_ids(*(runs[:k] + runs[k + 1:]))
+        wrong = sum(row["entry_id"] in stable and row["flag"] != (row["label"] == 1) for row in held)
+        rates.append(wrong / len(stable) if stable else 0.0)
+    return rates
 
 
 def admit(base_rows, new_rows, proposal, base_untraceable=0.0, new_untraceable=0.0, stable=None, prevalence=None):
@@ -285,6 +315,12 @@ def _toy():
         raise SystemExit(f"a run of exactly the proposal was refused: {fresh['refused']}")
     if result["accepted"]:
         raise SystemExit(f"toy loop admitted {result['accepted']}")
+    # A repeat that gets normal n0 wrong drops it from the stable set; it is noise, not damage.
+    repeat = [{**row, "flag": row["entry_id"] == "n0"} for row in base]
+    if stable_ids(base, repeat) != stable_ids(base) - {"n0"}:
+        raise SystemExit("stable_ids did not intersect the baseline runs")
+    if noise_floor([base, base]) != [0.0, 0.0]:
+        raise SystemExit("identical baseline runs have a nonzero noise floor")
     from whitelist import validate
     leaked = json.loads((Path(__file__).resolve().parent / "fixtures" / "leak_user.json").read_text())
     try:
@@ -322,6 +358,26 @@ def main():
         print("full ledger-B v0 run is not on disk; critic and admission skipped")
         return
     base_rows, base_rate, base_patches = load_run(base_path, "B")
+    # Stable set from every baseline repeat on disk. The gate compares against
+    # base_rows (the first run); the repeats only decide which cases count as stable.
+    repeats = [base_rows]
+    for suffix in BASELINE_REPEATS:
+        path = RUNS / f"{TAG}_{suffix}.jsonl"
+        if not path.exists():
+            continue
+        rows, _, patches = load_run(path, "B")
+        if patches != base_patches:
+            raise SystemExit(f"{path.name} applies {patches}, not the baseline's {base_patches}")
+        repeats.append(rows)
+    stable = stable_ids(*repeats)
+    print(f"stable set: {len(stable)} cases right in all {len(repeats)} baseline runs "
+          f"(first run alone: {len(stable_ids(base_rows))})")
+    floor = noise_floor(repeats)
+    if floor:
+        print(f"  noise floor (leave-one-out stable flips): "
+              f"{', '.join(f'{rate:.2%}' for rate in floor)}; stable_ok limit 2%")
+    else:
+        print("  one baseline run only: run-to-run noise counts as patch damage in stable_ok")
     proposal = propose(base_rows)
     if proposal["abstain"]:
         print(f"critic abstains: {proposal['abstain']}")
@@ -342,7 +398,7 @@ def main():
         rows, rate, run_patches = load_run(path, "B")
         steps.append({"name": name, "proposal": step_proposal, "rows": rows, "untraceable": rate,
                       "run_patches": run_patches})
-    result = evolve(base_rows, base_rate, steps, base_patches=base_patches)
+    result = evolve(base_rows, base_rate, steps, stable=stable, base_patches=base_patches)
     for step, report in zip(steps, result["reports"]):
         _print_report(f"{step['name']} ({', '.join(step['proposal'])})", report)
         if not report.get("refused"):
