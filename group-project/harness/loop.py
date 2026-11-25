@@ -25,7 +25,7 @@ import pandas as pd
 
 from apply import BUNDLES, compose, load_json
 from gates import decide
-from probe import traceable
+from probe import numbers_traceable
 from whitelist import validate
 
 PATCHES = Path(__file__).resolve().parent / "patches"
@@ -98,7 +98,7 @@ def load_run(path, ledger):
         evidence = record.get("evidence") or {}
         for claim in finding.get("claims") or []:
             seen += 1
-            if not traceable(claim, evidence):
+            if not numbers_traceable(claim, evidence):
                 bad += 1
         label = labels.loc[record["entry_id"]]
         rows.append({

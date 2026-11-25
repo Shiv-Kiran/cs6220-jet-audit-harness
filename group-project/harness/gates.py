@@ -1,8 +1,9 @@
 """Performance gate and risk-aware gate on the same patch.
 
 Rows are dicts with entry_id, flag (bool), label (0/1), marking (int),
-target (bool), stable (bool). untraceable is optional, a bool per row
-meaning the finding had an untraceable claim.
+target (bool), stable (bool). untraceable_base and untraceable_new are
+per-claim rates: the share of claims whose numbers are not all in the cited
+evidence (probe.numbers_traceable).
 """
 
 

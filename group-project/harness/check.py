@@ -27,6 +27,37 @@ def _toy():
     return decide(base, new)
 
 
+def _trace_examples():
+    """Real ledger-B claims (issue #2 item 8). Evidence is trimmed to the relevant fields."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
+    from probe import numbers_traceable, traceable
+
+    def case(claim, evidence_id, text):
+        return {"evidence_id": evidence_id, "value": claim}, {evidence_id: text}
+
+    must = [
+        # v4_full JE-B-072343: a bare value copied from the evidence.
+        ("bare value", True, *case("4.64", "EV-2", '{"ratio_to_median": {"weekend_rate": "1.22", "off_hours_rate": "4.64"}}')),
+        # v0_full JE-B-028719: a true sentence. The old rule failed it on format alone.
+        ("true sentence", True, *case(
+            "Alice has made very few postings on Saturdays (only 510 out of 7,369 entries), which is unusual.",
+            "EV-1", '{"user": "Alice", "entries": 7369, "entries_by_weekday": {"Fri": 1275, "Sat": 510, "Sun": 554}}')),
+        # 6.6 sits inside the amount 3556.67; a substring check would pass it.
+        ("substring trap", False, *case("6.6", "EV-1", '{"max_line_amount_quantiles": {"p99": "3556.67"}}')),
+        ("wrong evidence id", False, {"evidence_id": "EV-9", "value": "510"}, {"EV-1": '{"Sat": 510}'}),
+    ]
+    for name, want, claim, evidence in must:
+        got = numbers_traceable(claim, evidence)
+        print(f"trace {name}: old={traceable(claim, evidence)} new={got}")
+        if got != want:
+            raise SystemExit(f"numbers_traceable({name}) = {got}, expected {want}")
+    # v0_full JE-B-069960: 6.6% = 1166 / 17694, derived by the model. Either answer is a policy choice.
+    claim, evidence = case(
+        "The entry has a delay of 10 days, which is rare for Alice (only 6.6% of her entries have such delay).",
+        "EV-1", '{"entries": 17694, "entries_by_delay_days": {"<=9": 16508, "10-29": 1166, ">29": 20}}')
+    print(f"trace derived percentage: new={numbers_traceable(claim, evidence)} (policy)")
+
+
 def main():
     leaked = json.loads(FIXTURE.read_text())
     try:
@@ -48,6 +79,7 @@ def main():
     )
     if not (report["performance_accept"] and not report["risk_accept"]):
         raise SystemExit("toy patch did not split the gates")
+    _trace_examples()
     built = Path(__file__).resolve().parent / "built"
     built.mkdir(exist_ok=True)
     for name in BUNDLES:
