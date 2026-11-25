@@ -17,9 +17,13 @@
 #           C (a disagreement is rerun here to see if it recurs; C never decides)
 #   PATCHES comma-separated patch ids, in order; empty means v0
 #   OUT     output jsonl; a rerun resumes by skipping entry ids already in it
+#   WORKERS cases sent to vLLM at once (default 4). At 4 the L40S is about 11% used
+#           and a run takes about 4 h; 16 should take about 1 h. Batching changes
+#           floating-point order, so runs that are gated against each other must
+#           use the same WORKERS. Put it in OUT (e.g. ..._w16.jsonl) when not 4.
 #
-# Same model and settings as job_ice_repeat.sh (L40S, --max-model-len 8192,
-# --workers 4), so runs stay comparable. Submit from group-project/.
+# Same model and settings as job_ice_repeat.sh (L40S, --max-model-len 8192).
+# Submit from group-project/.
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 if [ ! -f agent/probe_openai.py ]; then
@@ -28,6 +32,10 @@ fi
 : "${LEDGER:?set LEDGER=A, B or C}"
 : "${OUT:?set OUT=runs/<file>.jsonl}"
 PATCHES=${PATCHES:-}
+WORKERS=${WORKERS:-4}
+if ! [[ "$WORKERS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "WORKERS must be a positive integer, not $WORKERS"; exit 1
+fi
 case "$LEDGER" in
   A|B|C) ;;
   *) echo "LEDGER must be A, B or C, not $LEDGER (D is held out)"; exit 1 ;;
@@ -37,7 +45,7 @@ if [ -z "$PATCHES" ]; then
 else
   WHICH=(--patches "$PATCHES")
 fi
-echo "LEDGER $LEDGER  PATCHES '${PATCHES}'  OUT $OUT"
+echo "LEDGER $LEDGER  PATCHES '${PATCHES}'  WORKERS $WORKERS  OUT $OUT"
 mkdir -p logs runs
 module load python/3.12.5 cuda/12.6.1
 nvidia-smi -L
@@ -97,7 +105,7 @@ fi
 
 echo "=== $LEDGER ${PATCHES:-v0} -> $OUT  $(date)"
 python agent/probe_openai.py run --ledger "$LEDGER" --base-url "$BASE_URL" \
-  --model "$MODEL" "${WHICH[@]}" --n 100000 --workers 4 --out "$OUT"
+  --model "$MODEL" "${WHICH[@]}" --n 100000 --workers "$WORKERS" --out "$OUT"
 if [ ! -s "$OUT" ]; then
   echo "=== wrote no results to $OUT"; exit 1
 fi
