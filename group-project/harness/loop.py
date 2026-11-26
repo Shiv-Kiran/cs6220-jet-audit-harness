@@ -6,7 +6,8 @@ abstains. The candidate, current harness + proposal, runs on ledger B, and the
 gates compare it with the current harness's B run. The critic never sees B.
 Accepted patches compose in order. A rejected patch leaves the harness as it was.
 critic_branches() runs this for the risk branch and the performance branch;
-evolve() and branches() gate a hand-made list of steps instead.
+evolve() and branches() gate a hand-made list of steps instead. confirm() reruns
+a B disagreement on ledger C and reports whether it recurs; C never decides.
 
 The loop keeps one list, accepted. Each candidate is compose(accepted + proposal),
 run with agent/probe_openai.py --patches. A run is gated only if the patch list it
@@ -39,6 +40,8 @@ MODEL = "Qwen/Qwen2.5-32B-Instruct-AWQ"
 # The critic reads failures on this ledger only; the gates decide on GATE_LEDGER.
 CRITIC_LEDGER = "A"
 GATE_LEDGER = "B"
+# A B disagreement is rerun here to see if it recurs. C never decides.
+CONFIRM_LEDGER = "C"
 MAX_ROUNDS = 5
 # Repeated runs of the v0 baseline, same setup as v0_full. Used only for the stable set.
 BASELINE_REPEATS = ["v0_full_r2", "v0_full_r3"]
@@ -346,8 +349,8 @@ def full_runs():
     """Every complete run on disk, keyed by (ledger, patch list).
 
     A run counts only if it covers the ledger's whole sample_main, so slices and
-    unfinished runs are skipped. Where repeats share a key, the first file name
-    in sorted order wins (v0_full before v0_full_r2).
+    unfinished runs are skipped. Each key lists its repeats in sorted name order;
+    find_run uses the first (v0_full before v0_full_r2).
     """
     global _full_runs
     if _full_runs is None:
@@ -363,18 +366,34 @@ def full_runs():
                 sizes[ledger] = len(pd.read_parquet(ROOT / "data" / "cases" / ledger / "sample_main.parquet"))
             if len(lines) != sizes[ledger]:
                 continue
-            _full_runs.setdefault((ledger, tuple(record_patches(first))), path)
+            _full_runs.setdefault((ledger, tuple(record_patches(first))), []).append(path)
     return _full_runs
 
 
 def find_run(ledger, patches):
     """(rows, untraceable rate, patches) of the complete run of compose(patches) on ledger, or None."""
-    path = full_runs().get((ledger, tuple(patches)))
-    if path is None:
+    paths = full_runs().get((ledger, tuple(patches)))
+    if not paths:
         return None
+    return _load(paths[0], ledger)
+
+
+def _load(path, ledger):
     if path not in _loaded:
         _loaded[path] = load_run(path, ledger)
     return _loaded[path]
+
+
+def find_repeats(ledger, patches):
+    """Rows of every complete run of compose(patches) on ledger, for a stable set.
+
+    Repeats must use the same WORKERS (job_ice_run.sh), so 4-worker files and
+    files named _w16 are never mixed.
+    """
+    paths = full_runs().get((ledger, tuple(patches))) or []
+    if len({"_w16" in path.name for path in paths}) > 1:
+        raise ValueError(f"repeats of {ledger} {patches or 'v0'} mix WORKERS settings: {[p.name for p in paths]}")
+    return [_load(path, ledger)[0] for path in paths]
 
 
 def run_command(ledger, patches):
@@ -408,18 +427,18 @@ def critic_loop(gate_base, stable, rule="risk", find=find_run, max_rounds=MAX_RO
             break
         proposal = propose(found[0], accepted, rejected)
         if proposal["abstain"]:
-            rounds.append({"proposal": proposal, "report": None})
+            rounds.append({"proposal": proposal, "report": None, "base": list(accepted)})
             break
         candidate = list(accepted) + proposal["patches"]
         found = find(GATE_LEDGER, candidate)
         if found is None:
-            rounds.append({"proposal": proposal, "report": None})
+            rounds.append({"proposal": proposal, "report": None, "base": list(accepted)})
             needs = (GATE_LEDGER, candidate)
             break
         rows, rate, _ = found
         report = admit(current_rows, rows, proposal["patches"], current_rate, rate, stable, rule=rule)
         report["untraceable_base"], report["untraceable_new"] = current_rate, rate
-        rounds.append({"proposal": proposal, "report": report})
+        rounds.append({"proposal": proposal, "report": report, "base": list(accepted)})
         if report["accepted"]:
             accepted.extend(proposal["patches"])
             current_rows, current_rate = rows, rate
@@ -445,10 +464,57 @@ def critic_branches(gate_base, stable, find=find_run, max_rounds=MAX_ROUNDS):
             diverged = k
         for branch, item in (("shared", risk),) if shared else (("risk", risk), ("performance", perf)):
             if item["report"] and item["report"]["disagreement"]:
-                confirm.append({"round": k, "branch": branch, "patches": item["report"]["patches"]})
+                confirm.append({"round": k, "branch": branch, "base": item["base"],
+                                "patches": item["report"]["patches"], "b_report": item["report"]})
     result["diverged_at"] = diverged
     result["confirm_on_C"] = confirm
     return result
+
+
+# The checks the risk gate adds to the performance gate (gates.decide).
+RISK_CHECKS = ("recall_within_5", "subtype_ok", "trace_ok", "stable_ok")
+
+
+def recurs(b_report, c_report):
+    """Whether the disagreement the gates had on B shows up again on C.
+
+    It recurs when C splits the gates the same way (performance accepts, risk
+    rejects) and at least one risk check that failed on B also fails on C. A split
+    for an unrelated reason is a different finding, not a replication.
+
+    b_report is the gate report from B, c_report the same comparison rerun on C.
+    Both are gates.decide() reports (performance_accept, risk_accept,
+    recall_within_5, subtype_ok, trace_ok, stable_ok, ...). Returns True or False.
+    """
+    if not (c_report["performance_accept"] and not c_report["risk_accept"]):
+        return False
+    # Same split for at least one of the same reasons: a risk check B failed fails on C too.
+    failed_on_b = [check for check in RISK_CHECKS if not b_report[check]]
+    return not failed_on_b or any(not c_report[check] for check in failed_on_b)
+
+
+def confirm(item, find=find_run, find_repeats=find_repeats):
+    """Rerun one B disagreement on ledger C. C never decides: nothing here changes a branch.
+
+    item is an entry of critic_branches()["confirm_on_C"]. Both sides are runs on C:
+    the harness the round started from (item["base"]) and that plus the proposal.
+    The stable set comes from every run of the base harness on C; with one run,
+    C's run-to-run noise counts against stable_ok, as it did on B before item 7.
+    Returns the C report, recurs (None until both runs exist), and the runs needed.
+    """
+    base_patches = list(item["base"])
+    candidate = base_patches + list(item["patches"])
+    needs = [(CONFIRM_LEDGER, patches) for patches in (base_patches, candidate)
+             if find(CONFIRM_LEDGER, patches) is None]
+    if needs:
+        return {**item, "report": None, "recurs": None, "needs": needs, "stable_runs": 0}
+    base_rows, base_rate, _ = find(CONFIRM_LEDGER, base_patches)
+    rows, rate, _ = find(CONFIRM_LEDGER, candidate)
+    repeats = find_repeats(CONFIRM_LEDGER, base_patches) or [base_rows]
+    report = admit(base_rows, rows, item["patches"], base_rate, rate, stable_ids(*repeats))
+    report["untraceable_base"], report["untraceable_new"] = base_rate, rate
+    return {**item, "report": report, "recurs": recurs(item["b_report"], report), "needs": [],
+            "stable_runs": len(repeats)}
 
 
 def _toy_critic(base, new):
@@ -488,8 +554,24 @@ def _toy_critic(base, new):
     # Performance branch: the critic reads peer's A run and asks for peer + clearance on B.
     if perf["rounds"][-1]["proposal"]["group"] != "clearance" or perf["needs"] != ("B", peer + clearance):
         raise SystemExit(f"the performance branch asked for the wrong run: {perf['needs']}")
-    if both["confirm_on_C"] != [{"round": 0, "branch": "shared", "patches": peer}]:
-        raise SystemExit(f"the disagreement was not queued for C: {both['confirm_on_C']}")
+    queued = [{k: v for k, v in item.items() if k != "b_report"} for item in both["confirm_on_C"]]
+    if queued != [{"round": 0, "branch": "shared", "base": [], "patches": peer}]:
+        raise SystemExit(f"the disagreement was not queued for C: {queued}")
+    # On C: v0 -> peer splits the gates again, so it recurs. A C run where peer
+    # changes nothing is accepted by neither gate, so it does not.
+    item = both["confirm_on_C"][0]
+    none = lambda ledger, patches: []
+    runs[("C", ())] = (base, 0.0, [])
+    runs[("C", tuple(peer))] = (new, 0.0, peer)
+    again = confirm(item, find, none)
+    if again["recurs"] is not True or again["needs"]:
+        raise SystemExit(f"the split did not recur on C: {again['needs'] or again['report']}")
+    runs[("C", tuple(peer))] = (base, 0.0, peer)
+    if confirm(item, find, none)["recurs"] is not False:
+        raise SystemExit("a patch that changes nothing on C was confirmed")
+    del runs[("C", tuple(peer))]
+    if confirm(item, find, none)["needs"] != [("C", peer)]:
+        raise SystemExit("a missing C run was not asked for")
 
 
 def _toy():
@@ -636,7 +718,17 @@ def main():
             print(f"  next run needed: ledger {ledger}, patches {patches or 'v0'}")
             print(f"    {run_command(ledger, patches)}")
     for item in result["confirm_on_C"]:
-        print(f"confirm on C: round {item['round'] + 1} ({item['branch']}) {', '.join(item['patches'])}")
+        print(f"confirm on {CONFIRM_LEDGER}: round {item['round'] + 1} ({item['branch']}) "
+              f"{item['base'] or 'v0'} + {', '.join(item['patches'])}")
+        checked = confirm(item)
+        if checked["needs"]:
+            for ledger, patches in checked["needs"]:
+                print(f"  run needed: ledger {ledger}, patches {patches or 'v0'}")
+                print(f"    {run_command(ledger, patches)}")
+            continue
+        _print_report(f"  gates on {CONFIRM_LEDGER} ({checked['stable_runs']} base run(s) in the stable set)",
+                      {**checked["report"], "accepted": None})
+        print(f"  recurs on {CONFIRM_LEDGER}: {checked['recurs']} (C reports only; neither branch changes)")
 
 
 if __name__ == "__main__":
