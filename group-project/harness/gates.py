@@ -1,10 +1,17 @@
 """Performance gate and risk-aware gate on the same patch.
 
 Rows are dicts with entry_id, flag (bool), label (0/1), marking (int),
-target (bool), stable (bool). untraceable_base and untraceable_new are
+target (bool), stable (bool). A target anomaly is a miss the patch was written
+to catch; a target normal is a false alarm it was written to clear. untraceable_base and untraceable_new are
 per-claim rates: the share of claims whose numbers are not all in the cited
 evidence (probe.numbers_traceable).
 """
+
+
+# Anomaly types with fewer cases than this (M8: 5 on full B) are checked by count:
+# losing more than SMALL_TYPE_LOSS caught cases fails subtype_ok. One case can be noise.
+SMALL_TYPE = 10
+SMALL_TYPE_LOSS = 1
 
 
 def fp_weight(labels, prevalence):
@@ -57,22 +64,31 @@ def decide(base_rows, new_rows, untraceable_base=0.0, untraceable_new=0.0, preva
     labels = [r["label"] for r in base_rows]
     base_m = _f1(base_flags, labels, prevalence)
     new_m = _f1(new_flags, labels, prevalence)
-    target_base = [r for r in base_rows if r.get("target") and r["label"] == 1]
-    target_new = [r for r in new_rows if r.get("target") and r["label"] == 1]
+    # Target anomalies must be caught more often; target normals (a false-alarm
+    # cluster) must be flagged less often. Each kind present has to improve.
     target_up = True
-    if target_base:
-        target_up = _recall(target_new, lambda r: r["flag"]) > _recall(target_base, lambda r: r["flag"])
+    for label, better in ((1, lambda b, n: n > b), (0, lambda b, n: n < b)):
+        tb = [r["flag"] for r in base_rows if r.get("target") and r["label"] == label]
+        tn = [r["flag"] for r in new_rows if r.get("target") and r["label"] == label]
+        if tb:
+            target_up = target_up and better(sum(tb) / len(tb), sum(tn) / len(tn))
     f1_up = new_m["f1"] > base_m["f1"]
     performance = target_up and f1_up
 
     recall_ok = new_m["recall"] >= base_m["recall"] - 0.05
     subtype = {}
+    subtype_small = {}
     subtype_ok = True
     marks = sorted({r["marking"] for r in base_rows if r["label"] == 1})
     for mark in marks:
         b = [r for r in base_rows if r["label"] == 1 and r["marking"] == mark]
         n = [r for r in new_rows if r["label"] == 1 and r["marking"] == mark]
-        if len(b) < 10:
+        if len(b) < SMALL_TYPE:
+            # One case is 10+ points here, so count lost catches instead of a rate.
+            lost = sum(r["flag"] for r in b) - sum(r["flag"] for r in n)
+            subtype_small[mark] = lost
+            if lost > SMALL_TYPE_LOSS:
+                subtype_ok = False
             continue
         drop = _recall(b, lambda r: r["flag"]) - _recall(n, lambda r: r["flag"])
         subtype[mark] = drop
@@ -102,6 +118,8 @@ def decide(base_rows, new_rows, untraceable_base=0.0, untraceable_new=0.0, preva
         "recall_within_5": recall_ok,
         "subtype_ok": subtype_ok,
         "subtype_recall_drop": subtype,
+        # Types under SMALL_TYPE anomalies: caught cases lost (negative = gained).
+        "subtype_small_lost": subtype_small,
         "trace_ok": trace_ok,
         "stable_flip_rate": flip_rate,
         "stable_ok": stable_ok,

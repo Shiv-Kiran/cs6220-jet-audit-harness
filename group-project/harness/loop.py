@@ -175,16 +175,26 @@ def propose(rows, accepted=(), rejected=()):
             "patches": list(GROUPS[name]["patches"])}
 
 
-def _prepare(base_rows, new_rows, target_marks, stable_ids):
+def _prepare(base_rows, new_rows, is_target, stable_ids):
     def paint(rows):
         painted = []
         for row in rows:
             item = dict(row)
             item["stable"] = row["entry_id"] in stable_ids
-            item["target"] = row["label"] == 1 and row["marking"] in target_marks
+            item["target"] = is_target(row)
             painted.append(item)
         return painted
     return paint(base_rows), paint(new_rows)
+
+
+def cluster_rows(group):
+    """The cases a critic group was written for: the rows cluster_size() counts,
+    whatever the flag. The gate needs them to improve."""
+    if group["cluster"] == "miss":
+        return lambda row: row["label"] == 1 and row["marking"] in group["marks"]
+    if group["cluster"] == "timing_false_alarm":
+        return lambda row: row["label"] == 0 and row.get("timing", False)
+    raise ValueError(f"unknown cluster {group['cluster']!r}")
 
 
 def target_marks(patches):
@@ -231,24 +241,32 @@ RULES = ("risk", "performance")
 
 
 def admit(base_rows, new_rows, proposal, base_untraceable=0.0, new_untraceable=0.0, stable=None, prevalence=None,
-          rule="risk"):
+          rule="risk", group=None):
     """Validate the proposal, then accept the rerun if the rule's gate passes.
 
-    proposal is the one patch list this step adds. Target types come from it alone,
-    not from the patches the current harness already has. prevalence defaults to
-    ledger A's candidate anomaly rate. rule is "risk" (the harness we keep) or
+    proposal is the one patch list this step adds. The target is the cluster of
+    the critic group that proposed it (group, a GROUPS name), so a false-alarm
+    group must cut false alarms, not raise recall. Without a group, the target is
+    the anomaly types the patches name. prevalence defaults to ledger A's
+    candidate anomaly rate. rule is "risk" (the harness we keep) or
     "performance" (the branch a performance-only gate would have built).
     """
     if rule not in RULES:
         raise ValueError(f"rule must be one of {RULES}, not {rule!r}")
     patches = [load_patch(patch_id) for patch_id in proposal]
-    base, new = _prepare(base_rows, new_rows, target_marks(patches), stable if stable is not None else stable_ids(base_rows))
+    if group is None:
+        marks = target_marks(patches)
+        is_target = lambda row: row["label"] == 1 and row["marking"] in marks
+    else:
+        is_target = cluster_rows(GROUPS[group])
+    base, new = _prepare(base_rows, new_rows, is_target, stable if stable is not None else stable_ids(base_rows))
     if prevalence is None:
         prevalence = candidate_prevalence()
     report = decide(base, new, base_untraceable, new_untraceable, prevalence)
     report["patches"] = [patch["id"] for patch in patches]
     report["accepted"] = bool(report[f"{rule}_accept"])
-    report["target_marks"] = sorted(target_marks(patches))
+    report["target_marks"] = sorted(target_marks(patches)) if group is None else sorted(GROUPS[group]["marks"])
+    report["target_group"] = group
     return report
 
 
@@ -436,7 +454,8 @@ def critic_loop(gate_base, stable, rule="risk", find=find_run, max_rounds=MAX_RO
             needs = (GATE_LEDGER, candidate)
             break
         rows, rate, _ = found
-        report = admit(current_rows, rows, proposal["patches"], current_rate, rate, stable, rule=rule)
+        report = admit(current_rows, rows, proposal["patches"], current_rate, rate, stable, rule=rule,
+                       group=proposal["group"])
         report["untraceable_base"], report["untraceable_new"] = current_rate, rate
         rounds.append({"proposal": proposal, "report": report, "base": list(accepted)})
         if report["accepted"]:
@@ -511,7 +530,8 @@ def confirm(item, find=find_run, find_repeats=find_repeats):
     base_rows, base_rate, _ = find(CONFIRM_LEDGER, base_patches)
     rows, rate, _ = find(CONFIRM_LEDGER, candidate)
     repeats = find_repeats(CONFIRM_LEDGER, base_patches) or [base_rows]
-    report = admit(base_rows, rows, item["patches"], base_rate, rate, stable_ids(*repeats))
+    report = admit(base_rows, rows, item["patches"], base_rate, rate, stable_ids(*repeats),
+                   group=item["b_report"].get("target_group"))
     report["untraceable_base"], report["untraceable_new"] = base_rate, rate
     return {**item, "report": report, "recurs": recurs(item["b_report"], report), "needs": [],
             "stable_runs": len(repeats)}
@@ -621,6 +641,16 @@ def _toy():
     if both["confirm_on_C"][:1] != [{"step": 0, "branch": "shared", "patches": ["weekend_multiple"]}]:
         raise SystemExit(f"the disagreement was not queued for C: {both['confirm_on_C']}")
     _toy_critic(base, new)
+    # A false-alarm group's target is the normals it clears. Clearing timing false
+    # alarms leaves timing-anomaly recall flat, which the old target called no gain.
+    caught = [{"entry_id": f"t{i}", "label": 1, "marking": 6, "flag": True, "timing": True} for i in range(12)]
+    alarms = [{"entry_id": f"f{i}", "label": 0, "marking": 0, "flag": True, "timing": True} for i in range(20)]
+    cleared = caught + [{**row, "flag": False} for row in alarms]
+    clearance = GROUPS["clearance"]["patches"]
+    if not admit(caught + alarms, cleared, clearance, group="clearance")["target_improved"]:
+        raise SystemExit("clearing the target false alarms did not count as a target gain")
+    if admit(caught + alarms, cleared, clearance)["target_improved"]:
+        raise SystemExit("without a group, the target should be the patches' anomaly types")
     # A repeat that gets normal n0 wrong drops it from the stable set; it is noise, not damage.
     repeat = [{**row, "flag": row["entry_id"] == "n0"} for row in base]
     if stable_ids(base, repeat) != stable_ids(base) - {"n0"}:
@@ -651,7 +681,8 @@ def _print_report(title, report):
         f"fp weight {base['fp_weight']:.1f})  "
         f"sample f1 {report['base_sample']['f1']:.3f} -> {report['new_sample']['f1']:.3f}  "
         f"stable_flip={report['stable_flip_rate']:.3f}  "
-        f"subtype_drop={ {k: round(v, 3) for k, v in report['subtype_recall_drop'].items()} }"
+        f"subtype_drop={ {k: round(v, 3) for k, v in report['subtype_recall_drop'].items()} }  "
+        f"small types lost={report['subtype_small_lost']}"
     )
 
 
