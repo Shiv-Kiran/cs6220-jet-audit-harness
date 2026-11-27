@@ -20,10 +20,12 @@ Environment (defaults: gpt-6.1-sol through the OpenAI Responses API, as agent/pr
   LOOP_MODEL=Qwen/Qwen3-30B-A3B LOOP_CRITIC=llm python3 harness/loop.py
   python3 harness/critic_llm.py      # self-test with a scripted LLM, no network
 """
+import contextlib
 import hashlib
 import json
 import os
 import random
+import re
 import sys
 import tempfile
 import time
@@ -74,14 +76,29 @@ def clusters(rows):
     return out
 
 
+ENTRY_ID = re.compile(r"\bJE-[A-D]-\d+\b")
+
+
 def example(record):
-    """What the critic sees of one failed case: the entry, the rules, the tools called, the finding."""
-    case = json.loads(record["evidence"]["EV-0"])
+    """What the critic sees of one failed case: the entry, the rules, the tools called, the finding.
+
+    The user's name and the entry ids are replaced before the critic sees them, so a patch cannot copy them
+    (whitelist.validate would reject it anyway, at the cost of a retry).
+    """
+    ev0 = json.loads(record["evidence"]["EV-0"])
+    case = dict(ev0.get("case") or {})
+    user = str(case.get("user") or "")
+    for key in ("entry_id", "ref_entry_id"):
+        case.pop(key, None)
+    if user:
+        case["user"] = "<the posting user>"
     finding = record["finding"]
-    return {"case": case.get("case"), "jet_rules": case.get("flagged_by_jet_rules"),
+    reasoning = ENTRY_ID.sub("<entry>", str(finding.get("reasoning", ""))[:600])
+    if user:
+        reasoning = re.sub(rf"\b{re.escape(user)}\b", "<the posting user>", reasoning)
+    return {"case": case, "jet_rules": ev0.get("flagged_by_jet_rules"),
             "tools_called": [step["tool"] for step in record.get("tool_calls") or []],
-            "verdict": finding["verdict"], "risk_type": finding.get("risk_type"),
-            "reasoning": str(finding.get("reasoning", ""))[:600]}
+            "verdict": finding["verdict"], "risk_type": finding.get("risk_type"), "reasoning": reasoning}
 
 
 def describe(harness):
@@ -271,12 +288,64 @@ def propose(rows, accepted=(), rejected=(), chat=chat, runs=None):
     return proposal
 
 
-def _selftest():
-    """Scripted LLM: a leaking patch is sent back, the fixed one is saved, and a rerun reuses it."""
+
+
+@contextlib.contextmanager
+def use_dirs(root):
+    """Point critic_llm, loop and apply at root/patches and root/proposals for the duration.
+
+    root/patches starts as a copy of harness/patches, so composing a proposal still finds the hand-written
+    patches. Nothing is written to harness/patches or harness/proposals while this is active.
+    """
     global PATCHES, PROPOSALS
+    import apply
     import loop
-    tmp = Path(tempfile.mkdtemp())
-    run = tmp / "a_run.jsonl"
+    root = Path(root)
+    (root / "patches").mkdir(parents=True, exist_ok=True)
+    for path in HERE.joinpath("patches").glob("*.json"):
+        (root / "patches" / path.name).write_text(path.read_text())
+    saved = (PATCHES, PROPOSALS, loop.PATCHES, loop.PROPOSALS, apply.PATCHES)
+    PATCHES, PROPOSALS = root / "patches", root / "proposals"
+    loop.PATCHES, loop.PROPOSALS, apply.PATCHES = PATCHES, PROPOSALS, PATCHES
+    try:
+        yield root
+    finally:
+        PATCHES, PROPOSALS, loop.PATCHES, loop.PROPOSALS, apply.PATCHES = saved
+
+
+def dry_run(run, out_dir, call=True):
+    """Run the critic once on a real ledger-A run, writing only into out_dir.
+
+    With call=False it builds the prompt and reports its size without contacting the API.
+    """
+    import loop
+    from apply import compose
+    run = Path(run)
+    rows, _, patches = loop.load_run(run, loop.CRITIC_LEDGER)
+    found = {k: v for k, v in clusters(rows).items() if len(v["ids"]) >= loop.MIN_CLUSTER}
+    print(f"{run.name}: {len(rows)} cases, harness {patches or 'v0'}")
+    for name, c in clusters(rows).items():
+        print(f"  cluster {name:20s} {len(c['ids']):4d}" + ("" if name in found else "  (below MIN_CLUSTER)"))
+    records = {json.loads(line)["entry_id"]: json.loads(line) for line in run.read_text().splitlines() if line.strip()}
+    messages = build_prompt(compose(list(patches)), found, records, [])
+    size = sum(len(m["content"]) for m in messages)
+    print(f"prompt: {size} characters (about {size // 4} tokens)")
+    if not call:
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        (Path(out_dir) / "prompt.json").write_text(json.dumps(messages, indent=1) + "\n")
+        print(f"prompt written to {Path(out_dir) / 'prompt.json'}; no API call made")
+        return None
+    with use_dirs(out_dir) as root:
+        proposal = propose(rows, list(patches), (), runs=lambda ledger, accepted: run)
+        print("proposal:", json.dumps(proposal, indent=1))
+        for patch_id in proposal["patches"]:
+            print(json.dumps(json.loads((root / "patches" / f"{patch_id}.json").read_text()), indent=1))
+        print(f"transcript and patches kept in {root}; harness/patches and harness/proposals are untouched")
+    return proposal
+
+
+def _toy_a_run(path):
+    """30 ledger-A cases: 15 weekend anomalies the run missed, 15 weekend normals it flagged."""
     rows, lines = [], []
     for i in range(30):
         entry = f"JE-A-t{i}"
@@ -287,49 +356,120 @@ def _selftest():
         lines.append(json.dumps({"entry_id": entry, "evidence": {"EV-0": ev0}, "tool_calls": [],
                                  "finding": {"verdict": "audit_exception" if flag else "false_alarm",
                                              "risk_type": "timing", "reasoning": "r"}}))
-    run.write_text("\n".join(lines) + "\n")
-    real_patches, real_proposals = PATCHES, PROPOSALS
-    PATCHES, PROPOSALS = tmp / "patches", tmp / "proposals"
-    PATCHES.mkdir()
-    for p in real_patches.glob("*.json"):
-        (PATCHES / p.name).write_text(p.read_text())
-    loop.PATCHES, loop.PROPOSALS = PATCHES, PROPOSALS
-    import apply
-    apply.PATCHES = PATCHES
-    leak = {"cluster": "timing_rate", "patches": [{"op": "add_procedure", "root_cause": "prompt_ambiguity",
-            "harness_dim": "P", "evidence": "e", "text": "Max posts on weekends, so clear him."}]}
-    fixed = {"cluster": "timing_rate", "patches": [{"op": "add_procedure", "root_cause": "prompt_ambiguity",
-             "harness_dim": "P", "evidence": "Misses cite a raw count.",
-             "text": "Compare the user's weekend rate with the median user before clearing."}]}
-    script = [json.dumps(leak), json.dumps(fixed)]
+    path.write_text("\n".join(lines) + "\n")
+    return rows
+
+
+LEAK = {"cluster": "timing_rate", "patches": [{"op": "add_procedure", "root_cause": "prompt_ambiguity",
+        "harness_dim": "P", "evidence": "e", "text": "Max posts on weekends, so clear him."}]}
+FIXED = {"cluster": "timing_rate", "patches": [{"op": "add_procedure", "root_cause": "prompt_ambiguity",
+         "harness_dim": "P", "evidence": "Misses cite a raw count.",
+         "text": "Compare the user's weekend rate with the median user before clearing."}]}
+ABSTAIN = {"abstain": "nothing left to fix"}
+
+
+def scripted(answers):
+    """A fake chat(): returns the answers in order and records every request."""
     calls = []
 
-    def scripted(messages):
+    def chat(messages):
         calls.append(messages)
-        return script[len(calls) - 1]
+        return json.dumps(answers[len(calls) - 1])
+    return chat, calls
+
+
+def _selftest_propose(tmp):
+    """A leaking patch is sent back, the fixed one is saved, and a rerun reuses it."""
+    import apply
+    import loop
+    run = tmp / "a_run.jsonl"
+    rows = _toy_a_run(run)
+    chat, calls = scripted([LEAK, FIXED])
+    first = propose(rows, (), (), chat=chat, runs=lambda ledger, patches: run)
+    assert first["abstain"] is None and len(first["patches"]) == 1, first
+    assert "rejected" in calls[1][-1]["content"], "the leaking patch was not sent back"
+    assert (PATCHES / f"{first['patches'][0]}.json").exists()
+    spec = loop.group_spec(first["group"])
+    assert spec["cluster"] == "miss" and spec["marks"] == (3, 4, 5, 6), spec
+    again = propose(rows, (), (), chat=chat, runs=lambda ledger, patches: run)
+    assert again == first and len(calls) == 2, "a saved proposal was asked again"
+    assert apply.compose(first["patches"])["procedure"] == [FIXED["patches"][0]["text"]]
+    try:
+        propose([{**rows[0], "entry_id": "JE-B-x"}], (), ("x",), chat=chat, runs=lambda l, p: run)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("the critic read a ledger other than A")
+
+
+def _selftest_loop(tmp):
+    """The LLM critic inside loop.critic_branches and loop.confirm, with made-up runs.
+
+    The proposal catches the timing misses on B and flips two stable normals, so the performance gate takes it
+    and the risk gate does not; the split is queued for C, where it recurs. Both branches read the same cached
+    proposal in round 1, so the LLM is asked three times in all (round 1 once, round 2 once per branch).
+    """
+    import loop
+    run = tmp / "a_loop.jsonl"
+    a_rows = _toy_a_run(run)
+    base, new = [], []
+    for i in range(12):
+        row = {"entry_id": f"a{i}", "label": 1, "marking": 6, "flag": False, "timing": True}
+        base.append(row)
+        new.append({**row, "flag": True})
+    for i in range(20):
+        row = {"entry_id": f"n{i}", "label": 0, "marking": 0, "flag": False, "timing": True}
+        base.append(row)
+        new.append({**row, "flag": i < 2})
+    chat, calls = scripted([FIXED, ABSTAIN, ABSTAIN])
+    critic = lambda rows, accepted, rejected: propose(rows, accepted, rejected, chat=chat,
+                                                      runs=lambda ledger, patches: run)
+    patch_id = to_patches(FIXED, "timing_rate")[0]["id"]
+    runs = {("A", ()): (a_rows, 0.0, []), ("A", (patch_id,)): (a_rows, 0.0, [patch_id]),
+            ("B", (patch_id,)): (new, 0.0, [patch_id])}
+    find = lambda ledger, patches: runs.get((ledger, tuple(patches)))
+    both = loop.critic_branches((base, 0.0), loop.stable_ids(base), find, critic=critic)
+    risk, perf = both["risk"], both["performance"]
+    assert both["diverged_at"] == 0, both["diverged_at"]
+    assert perf["accepted"] == [patch_id] and risk["accepted"] == [], (perf["accepted"], risk["accepted"])
+    report = risk["rounds"][0]["report"]
+    assert report["target_group"].startswith("llm_") and report["target_marks"] == [3, 4, 5, 6], report
+    assert report["target_improved"], "the LLM group's target was not the timing misses"
+    assert len(calls) == 3, f"the LLM was asked {len(calls)} times, expected 3"
+    assert all(item["rounds"][-1]["proposal"]["abstain"] for item in (risk, perf))
+    item = both["confirm_on_C"][0]
+    runs[("C", ())] = (base, 0.0, [])
+    runs[("C", (patch_id,))] = (new, 0.0, [patch_id])
+    checked = loop.confirm(item, find, lambda ledger, patches: [])
+    assert checked["recurs"] is True and checked["report"]["target_group"] == report["target_group"], checked
+
+
+def _selftest():
+    saved = os.environ.get("CRITIC_MODEL")
     os.environ["CRITIC_MODEL"] = "scripted"
     try:
-        first = propose(rows, (), (), chat=scripted, runs=lambda ledger, patches: run)
-        assert first["abstain"] is None and len(first["patches"]) == 1, first
-        assert "rejected" in calls[1][-1]["content"], "the leaking patch was not sent back"
-        assert (PATCHES / f"{first['patches'][0]}.json").exists()
-        spec = loop.group_spec(first["group"])
-        assert spec["cluster"] == "miss" and spec["marks"] == (3, 4, 5, 6), spec
-        again = propose(rows, (), (), chat=scripted, runs=lambda ledger, patches: run)
-        assert again == first and len(calls) == 2, "a saved proposal was asked again"
-        harness = apply.compose(first["patches"])
-        assert harness["procedure"] == [fixed["patches"][0]["text"]]
-        try:
-            propose([{**rows[0], "entry_id": "JE-B-x"}], (), ("x",), chat=scripted, runs=lambda l, p: run)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("the critic read a ledger other than A")
+        with use_dirs(tempfile.mkdtemp()) as root:
+            _selftest_propose(root)
+            _selftest_loop(root)
     finally:
-        PATCHES, PROPOSALS = real_patches, real_proposals
-        loop.PATCHES, loop.PROPOSALS, apply.PATCHES = real_patches, real_proposals, real_patches
-    print("critic_llm self-test passed")
+        if saved is None:
+            os.environ.pop("CRITIC_MODEL", None)
+        else:
+            os.environ["CRITIC_MODEL"] = saved
+    print("critic_llm self-test passed (propose, and the loop's branches and C confirmation)")
 
 
 if __name__ == "__main__":
-    _selftest()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("cmd", nargs="?", default="selftest", choices=["selftest", "dry-run"])
+    parser.add_argument("--run", help="dry-run: a ledger-A run, e.g. runs/Qwen_Qwen2.5-32B-Instruct-AWQ_A_v0.jsonl")
+    parser.add_argument("--out-dir", help="dry-run: where the proposal, patches and transcript go")
+    parser.add_argument("--no-call", action="store_true", help="dry-run: build the prompt only, no API call")
+    args = parser.parse_args()
+    if args.cmd == "selftest":
+        _selftest()
+    else:
+        if not args.run or not args.out_dir:
+            parser.error("dry-run needs --run and --out-dir")
+        dry_run(HERE.parent / args.run, args.out_dir, call=not args.no_call)

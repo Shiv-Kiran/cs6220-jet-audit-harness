@@ -473,20 +473,33 @@ def find_repeats(ledger, patches):
     return [_load(path, ledger)[0] for path in paths]
 
 
-def run_command(ledger, patches):
-    """The ICE submission that produces the missing run."""
-    name = "v0" if not patches else hashlib.sha1(",".join(patches).encode()).hexdigest()[:10]
-    workers = SETUP["workers"]
-    suffix = "" if workers == 4 else f"_w{workers}"
-    out = f"runs/{TAG}_{ledger}_{name}{suffix}.jsonl"
-    env = f"MODEL={MODEL} " if MODEL != "Qwen/Qwen2.5-32B-Instruct-AWQ" else ""
+def run_out(ledger, patches, model=None, name=None):
+    """The file a loop run of compose(patches) on ledger is written to. name overrides the patch hash
+    (the baseline repeats: B_v0_full_r2_w16 and so on)."""
+    model = model or MODEL
+    setup = SETUPS[model]
+    if name is None:
+        name = ledger + "_" + ("v0" if not patches else hashlib.sha1(",".join(patches).encode()).hexdigest()[:10])
+        if setup["workers"] != 4:
+            name += f"_w{setup['workers']}"
+    return f"runs/{model.replace('/', '_')}_{name}.jsonl"
+
+
+def run_command(ledger, patches, model=None, out=None, time=None):
+    """The ICE submission that produces the missing run (for model, default LOOP_MODEL)."""
+    model = model or MODEL
+    setup = SETUPS[model]
+    out = out or run_out(ledger, patches, model)
+    workers = setup["workers"]
+    env = f"MODEL={model} " if model != "Qwen/Qwen2.5-32B-Instruct-AWQ" else ""
     if workers != 4:
         env += f"WORKERS={workers} "
-    if ledger == CRITIC_LEDGER and SETUP["critic_sample"]:
-        env += f"N={SETUP['critic_sample']} "
-    gres = f"--gres=gpu:{SETUP['gpu']}:1 " if SETUP["gpu"] != "l40s" else ""
+    if ledger == CRITIC_LEDGER and setup["critic_sample"]:
+        env += f"N={setup['critic_sample']} "
+    gres = f"--gres=gpu:{setup['gpu']}:1 " if setup["gpu"] != "l40s" else ""
+    limit = f"-t {time} " if time else ""
     return (f"{env}LEDGER={ledger} PATCHES={','.join(patches)} OUT={out} "
-            f"sbatch {gres}--export=ALL sft_cluster/job_ice_run.sh")
+            f"sbatch {gres}{limit}--export=ALL sft_cluster/job_ice_run.sh")
 
 
 def critic_loop(gate_base, stable, rule="risk", find=find_run, max_rounds=MAX_ROUNDS, critic=None):
@@ -764,8 +777,7 @@ def main():
     if not base_path.exists():
         print("full ledger-B v0 run is not on disk; critic and admission skipped. The baseline and its repeats:")
         for name in [SETUP["baseline"]] + SETUP["repeats"]:
-            command = run_command(GATE_LEDGER, [])
-            print("    " + command.replace(command.split("OUT=")[1].split()[0], f"runs/{TAG}_{name}.jsonl"))
+            print("    " + run_command(GATE_LEDGER, [], out=run_out(GATE_LEDGER, [], name=name)))
         return
     base_rows, base_rate, base_patches = load_run(base_path, "B")
     # Stable set from every baseline repeat on disk. The gate compares against
