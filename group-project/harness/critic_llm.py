@@ -135,9 +135,12 @@ def build_prompt(harness, found, records, rejected_patches):
             "text must not contain user names, entry ids, or anomaly type codes.\n"
             "Answer one JSON object: {\"abstain\": null or a reason, \"cluster\": <cluster name>, "
             "\"patches\": [<patch>, ...]}")},
-        {"role": "user", "content": json.dumps({
-            "current_harness": describe(harness), "available_tools": tools, "available_middleware": middleware,
-            "rejected_before": rejected_patches, "clusters": shown}, default=str)},
+        # The Responses API's json_object format needs the word "json" in the input, not only in the instructions.
+        {"role": "user", "content": "The harness and its failure clusters, as JSON. Answer with one JSON object.\n"
+                                    + json.dumps({"current_harness": describe(harness), "available_tools": tools,
+                                                  "available_middleware": middleware,
+                                                  "rejected_before": rejected_patches, "clusters": shown},
+                                                 default=str)},
     ]
 
 
@@ -177,6 +180,9 @@ def chat(messages):
     base_url = os.environ.get("CRITIC_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     model = os.environ.get("CRITIC_MODEL", DEFAULT_MODEL)
     key = api_key()
+    if "api.openai.com" in base_url and key == "none":
+        raise SystemExit("no OpenAI key: set CRITIC_API_KEY or OPENAI_API_KEY, or put OPENAI_KEY=... in "
+                         f"{HERE.parent.parent / 'project' / '.env'} (gitignored)")
     if "api.openai.com" in base_url:
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
         turns = [{"role": m["role"], "content": m["content"]} for m in messages if m["role"] != "system"]
