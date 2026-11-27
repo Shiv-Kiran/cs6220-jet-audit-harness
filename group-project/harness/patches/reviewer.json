@@ -1,0 +1,11 @@
+{
+  "id": "reviewer",
+  "root_cause": "middleware_mismatch",
+  "harness_dim": "Mid",
+  "target_cluster": "who_when",
+  "evidence": "The static Investigator/Reviewer system of the proposal: a second reader checks every finding against the evidence the Investigator collected, without its conversation.",
+  "op": "set_middleware",
+  "middleware": {
+    "independent_reviewer": true
+  }
+}

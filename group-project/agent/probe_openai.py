@@ -16,6 +16,12 @@ v_clear treats a weekend, off-hours, or late flag as a false alarm unless the
 matching peer ratio is above the median, and quotes that ratio in the claim.
 v_account keeps that clearance unless an account has fewer than 30 lines or a
 related entry differs in amount and shares no account.
+v_reviewer is v0 plus the independent Reviewer: a second call, without the
+Investigator's conversation, that reads every evidence item and the finding and
+agrees or overturns it (experiment E4, the static Investigator/Reviewer system).
+
+--no-think turns off Qwen3's thinking through the chat template
+(chat_template_kwargs enable_thinking=false). Qwen2.5 runs must not pass it.
 """
 import argparse
 import json
@@ -30,7 +36,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from probe import Ledger, PROMPTS, TOOLS, score, traceable
+from probe import Ledger, PROMPTS, TOOLS, numbers_traceable, score, traceable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
@@ -48,6 +54,8 @@ CLEARANCE_RATIO = 1.0
 ALIASES = {"v2": "v0", "v3": "v_peer", "v4": "v_clear", "v5": "v_account"}
 RARE_ACCOUNT_LINES = 30
 LINK_AMOUNT_GAP = 1.0
+# Set by --no-think: every request asks the chat template for no thinking block (Qwen3).
+NO_THINK = False
 
 
 def resolve_harness(name, patches=None):
@@ -107,6 +115,8 @@ def slice_cases(ledger_name, n_per_mark, n_normal, path):
 
 
 def post(base_url, body):
+    if NO_THINK:
+        body = {**body, "chat_template_kwargs": {"enable_thinking": False}}
     req = urllib.request.Request(
         base_url.rstrip("/") + "/chat/completions",
         data=json.dumps(body).encode(),
@@ -292,6 +302,78 @@ def hold_exception(finding, evidence_id, quoted, note):
     return updated
 
 
+REVIEW_RESPONSE = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "audit_review",
+        "strict": True,
+        "schema": {
+            "type": "object", "additionalProperties": False,
+            "required": ["decision", "verdict", "risk_type", "confidence", "claims", "reasoning"],
+            "properties": {
+                "decision": {"type": "string", "enum": ["agree", "overturn"]},
+                **FINDING_RESPONSE["json_schema"]["schema"]["properties"],
+            },
+        },
+    },
+}
+
+REVIEWER = (
+    "You are the Reviewer. An Investigator has examined the flagged entry with read-only tools and returned "
+    "a finding. You see the case, every tool result it saw, and its finding; you cannot call tools. "
+    "Check three things: every claim is copied from the evidence item it cites; the verdict follows from "
+    "the evidence under the procedure above; and no evidence item contradicts it. "
+    "Answer decision agree to keep the verdict. Answer overturn only when the evidence shown supports the "
+    "other verdict, and then give that verdict with claims copied from the evidence, each with its "
+    "evidence_id. Return one JSON object."
+)
+
+
+def review_finding(base_url, model, harness, evidence, finding):
+    """The independent Reviewer: a fresh conversation over all evidence and the finding."""
+    extra = "\n".join(harness["procedure"])
+    system = PROMPTS["v2"] + (("\n\n" + extra) if extra else "") + "\n\n" + REVIEWER
+    shown = "\n".join(evidence[key] for key in sorted(evidence, key=lambda k: int(k.split("-")[1])))
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": f"Evidence:\n{shown}\n\nInvestigator finding:\n{json.dumps(finding)}\n"
+                                    "Review it and return the JSON. Each claim must be "
+                                    "{\"claim\": \"...\", \"evidence_id\": \"EV-k\"}."},
+    ]
+    resp = post(base_url, {"model": model, "messages": messages, "temperature": 0, "max_tokens": 800,
+                           "response_format": REVIEW_RESPONSE})
+    text = resp["choices"][0]["message"].get("content") or ""
+    review = parse_finding(text)
+    if review.get("decision") not in ("agree", "overturn"):
+        raise ValueError(f"bad decision {review.get('decision')!r}")
+    return review
+
+
+def apply_review(finding, review, evidence):
+    """The final finding after the Reviewer, and whether the Reviewer changed the verdict.
+
+    finding is the Investigator's parsed finding, review the Reviewer's (decision agree or overturn, plus a
+    verdict, risk_type, confidence, claims and reasoning), evidence the EV-k -> JSON text map both saw.
+
+    The Reviewer changes the verdict only when it says overturn, gives the other verdict, and backs it with
+    at least one claim the gates' traceability rule (numbers_traceable) finds in the evidence. An overturn
+    without such a claim is an opinion, not a review, and the Investigator's finding stands. The rule is the
+    same in both directions, so the static system has no built-in lean toward flagging or clearing.
+    """
+    if review["decision"] != "overturn" or review["verdict"] == finding["verdict"]:
+        return finding, False
+    if not any(numbers_traceable(claim, evidence) for claim in review.get("claims") or []):
+        return finding, False
+    updated = dict(finding)
+    updated["verdict"] = review["verdict"]
+    updated["risk_type"] = review.get("risk_type", "other")
+    updated["confidence"] = review.get("confidence", finding.get("confidence", 0.5))
+    updated["claims"] = list(review.get("claims") or []) + list(finding.get("claims") or [])
+    note = "Reviewer overturned: " + str(review.get("reasoning") or "")
+    updated["reasoning"] = (note + " Investigator: " + str(finding.get("reasoning") or "")).strip()
+    return updated, True
+
+
 def ask_finding(base_url, model, messages, content):
     messages.append({"role": "user", "content": content})
     resp = post(base_url, {"model": model, "messages": messages, "temperature": 0, "max_tokens": 800,
@@ -443,8 +525,18 @@ def run_case(ledger, case, base_url, model, harness):
                     finding = retry
             except (ValueError, json.JSONDecodeError, RuntimeError):
                 pass
+    review = {"reviewed": False}
+    if harness["middleware"].get("independent_reviewer"):
+        review = {"reviewed": True, "investigator_verdict": finding["verdict"], "decision": None,
+                  "reviewer_verdict": None, "overturned": False, "error": None}
+        try:
+            verdict = review_finding(base_url, model, harness, evidence, finding)
+            review.update(decision=verdict["decision"], reviewer_verdict=verdict["verdict"])
+            finding, review["overturned"] = apply_review(finding, verdict, evidence)
+        except (ValueError, json.JSONDecodeError, RuntimeError) as err:
+            review["error"] = f"{type(err).__name__}: {err}"[:200]
     return {"entry_id": case, "finding": finding, "turns": len(trace) + 1, "tool_calls": trace,
-            "clearance": clearance,
+            "clearance": clearance, "review": review, "no_think": NO_THINK,
             "tokens": {"input": 0, "cached": 0, "output": 0, "reasoning": 0},
             "cost_usd": 0.0, "latency_s": round(time.time() - started, 1), "evidence": evidence,
             "service_tier": "local", "prompt": "v2", "effort": "none", "harness": harness["id"],
@@ -493,7 +585,8 @@ if __name__ == "__main__":
     parser.add_argument("--model", default="qwen")
     which = parser.add_mutually_exclusive_group()
     which.add_argument("--harness", default="v0",
-                       choices=["v0", "v2", "v3", "v4", "v5", "v_peer", "v_share", "v_conflict", "v_clear", "v_account"])
+                       choices=["v0", "v2", "v3", "v4", "v5", "v_peer", "v_share", "v_conflict", "v_clear", "v_account",
+                                "v_reviewer"])
     which.add_argument("--patches", default=None,
                        help="comma-separated patch ids applied in order on the base harness, e.g. "
                             "peer_rate,money_trail; the loop uses this to run accepted patches plus one proposal")
@@ -502,5 +595,7 @@ if __name__ == "__main__":
     parser.add_argument("--cases", default=None)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--out", default="runs/openai_v2.jsonl")
+    parser.add_argument("--no-think", action="store_true", help="Qwen3: no thinking block (chat template)")
     ns = parser.parse_args()
+    NO_THINK = ns.no_think
     run(ns) if ns.cmd == "run" else score(ns)

@@ -18,11 +18,19 @@
 #   PATCHES comma-separated patch ids, in order; empty means v0
 #   OUT     output jsonl; a rerun resumes by skipping entry ids already in it
 #   WORKERS cases sent to vLLM at once (default 4). At 4 the L40S is about 11% used
-#           and a run takes about 4 h; 16 should take about 1 h. Batching changes
+#           and a run takes about 4 h; at 16 about 2 h 10 min. Batching changes
 #           floating-point order, so runs that are gated against each other must
 #           use the same WORKERS. Put it in OUT (e.g. ..._w16.jsonl) when not 4.
+#   MODEL   default Qwen/Qwen2.5-32B-Instruct-AWQ (L40S). Qwen/Qwen3-30B-A3B and
+#           bds-2026-group12/qwen3-30b-a3b-audit-triage-rl run on one H200: submit
+#           with sbatch --gres=gpu:h200:1. Their runs turn thinking off (--no-think)
+#           and ignore the model's generation_config.json.
+#   N       first N cases of the ledger's case_order (default all). The Qwen3 setups
+#           read the first 400 cases of A (harness/loop.py SETUPS critic_sample).
 #
-# Same model and settings as job_ice_repeat.sh (L40S, --max-model-len 8192).
+# Qwen2.5: same model and settings as job_ice_repeat.sh (L40S, --max-model-len 8192).
+# The RL model is private. Log in once on the login node, with this job's HF_HOME:
+#   HF_HOME=$HOME/scratch/audit-cache/hf $HOME/scratch/audit-cache/venv/bin/hf auth login
 # Submit from group-project/.
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
@@ -33,6 +41,18 @@ fi
 : "${OUT:?set OUT=runs/<file>.jsonl}"
 PATCHES=${PATCHES:-}
 WORKERS=${WORKERS:-4}
+MODEL=${MODEL:-Qwen/Qwen2.5-32B-Instruct-AWQ}
+N=${N:-100000}
+if ! [[ "$N" =~ ^[1-9][0-9]*$ ]]; then
+  echo "N must be a positive integer, not $N"; exit 1
+fi
+case "$MODEL" in
+  Qwen/Qwen2.5-32B-Instruct-AWQ)
+    GPU=L40S; MAXLEN=8192; VLLM_EXTRA=(); PROBE_EXTRA=() ;;
+  Qwen/Qwen3-30B-A3B|bds-2026-group12/qwen3-30b-a3b-audit-triage-rl)
+    GPU=H200; MAXLEN=16384; VLLM_EXTRA=(--generation-config vllm); PROBE_EXTRA=(--no-think) ;;
+  *) echo "MODEL $MODEL has no setup here (see harness/loop.py SETUPS)"; exit 1 ;;
+esac
 if ! [[ "$WORKERS" =~ ^[1-9][0-9]*$ ]]; then
   echo "WORKERS must be a positive integer, not $WORKERS"; exit 1
 fi
@@ -45,17 +65,15 @@ if [ -z "$PATCHES" ]; then
 else
   WHICH=(--patches "$PATCHES")
 fi
-echo "LEDGER $LEDGER  PATCHES '${PATCHES}'  WORKERS $WORKERS  OUT $OUT"
+echo "LEDGER $LEDGER  PATCHES '${PATCHES}'  WORKERS $WORKERS  N $N  OUT $OUT"
 mkdir -p logs runs
 module load python/3.12.5 cuda/12.6.1
 nvidia-smi -L
-MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
-echo "GPU memory MiB: $MEM"
-if [ "$MEM" -ge 40000 ]; then
-  MODEL=Qwen/Qwen2.5-32B-Instruct-AWQ
-  MAXLEN=8192
-else
-  echo "refusing a non-L40S GPU: runs must match job_ice_full.sh"
+NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1)
+echo "GPU: $NAME"
+# Runs gated against each other must use the same GPU type.
+if [[ "$NAME" != *"$GPU"* ]]; then
+  echo "refusing $NAME: $MODEL runs use $GPU (Qwen3: sbatch --gres=gpu:h200:1)"
   exit 1
 fi
 echo "MODEL $MODEL"
@@ -77,6 +95,9 @@ export HF_HOME="$CACHE/hf"
 ) 9>"$CACHE/.install.lock"
 source "$CACHE/venv/bin/activate"
 python -c "import vllm; print('vllm', vllm.__version__)"
+# Download before vLLM starts, so a first-time download (about 61 GB for Qwen3)
+# does not eat the server's start-up wait. A cached model returns at once.
+python -c "import sys; from huggingface_hub import snapshot_download; print(snapshot_download(sys.argv[1]))" "$MODEL"
 VLLM_LOG=logs/vllm-$SLURM_JOB_ID.log
 # A free port for this job: a shared node can already have another server on 8000.
 PORT=$(python -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
@@ -86,7 +107,7 @@ ready() { curl -sf "$BASE_URL/models" 2>/dev/null | grep -q "\"$MODEL\""; }
 python -m vllm.entrypoints.openai.api_server \
   --model "$MODEL" --max-model-len "$MAXLEN" --gpu-memory-utilization 0.90 \
   --port "$PORT" --enable-auto-tool-choice --tool-call-parser hermes \
-  > "$VLLM_LOG" 2>&1 &
+  ${VLLM_EXTRA[@]+"${VLLM_EXTRA[@]}"} > "$VLLM_LOG" 2>&1 &
 VPID=$!
 trap 'kill $VPID 2>/dev/null || true' EXIT
 for i in $(seq 1 180); do
@@ -105,7 +126,8 @@ fi
 
 echo "=== $LEDGER ${PATCHES:-v0} -> $OUT  $(date)"
 python agent/probe_openai.py run --ledger "$LEDGER" --base-url "$BASE_URL" \
-  --model "$MODEL" "${WHICH[@]}" --n 100000 --workers "$WORKERS" --out "$OUT"
+  --model "$MODEL" "${WHICH[@]}" --n "$N" --workers "$WORKERS" --out "$OUT" \
+  ${PROBE_EXTRA[@]+"${PROBE_EXTRA[@]}"}
 if [ ! -s "$OUT" ]; then
   echo "=== wrote no results to $OUT"; exit 1
 fi
