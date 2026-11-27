@@ -11,12 +11,13 @@ lists and the critic model, so rerunning loop.py reuses the saved proposal inste
 the two branches on the same proposal until the gates disagree, and keeps run file names stable.
 Commit the new files in harness/patches and harness/proposals before running a proposal on ICE.
 
-Environment (any OpenAI-compatible chat-completions endpoint, a local vLLM server or an API):
-  CRITIC_MODEL     required, e.g. Qwen/Qwen3-30B-A3B or the API model name
-  CRITIC_BASE_URL  default https://api.openai.com/v1
-  CRITIC_API_KEY   or OPENAI_API_KEY; "none" for a local server
+Environment (defaults: gpt-6.1-sol through the OpenAI Responses API, as agent/probe.py calls it):
+  CRITIC_MODEL     default gpt-6.1-sol
+  CRITIC_EFFORT    reasoning effort, default high
+  CRITIC_BASE_URL  default https://api.openai.com/v1; another URL (a local vLLM server) uses chat completions
+  CRITIC_API_KEY   or OPENAI_API_KEY, else OPENAI_KEY= in project/.env (probe.py's key file)
 
-  LOOP_MODEL=Qwen/Qwen3-30B-A3B LOOP_CRITIC=llm CRITIC_MODEL=... python3 harness/loop.py
+  LOOP_MODEL=Qwen/Qwen3-30B-A3B LOOP_CRITIC=llm python3 harness/loop.py
   python3 harness/critic_llm.py      # self-test with a scripted LLM, no network
 """
 import hashlib
@@ -25,6 +26,8 @@ import os
 import random
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -37,6 +40,9 @@ from whitelist import CAUSES, DIMS, MIDDLEWARE_KEYS, TOOLS, validate
 PATCHES = HERE / "patches"
 PROPOSALS = HERE / "proposals"
 EXAMPLES = 6
+# The team's choice (2026-11-27): the critic is gpt-6.1-sol; the Investigator stays Qwen3.
+DEFAULT_MODEL = "gpt-6.1-sol"
+DEFAULT_EFFORT = "high"
 # The Reviewer belongs to the static system that E6 compares against; the loop may not switch it on.
 FORBIDDEN_MIDDLEWARE = {"independent_reviewer"}
 MIDDLEWARE_HELP = {
@@ -118,17 +124,54 @@ def build_prompt(harness, found, records, rejected_patches):
     ]
 
 
-def chat(messages):
-    base_url = os.environ.get("CRITIC_BASE_URL", "https://api.openai.com/v1")
-    model = os.environ.get("CRITIC_MODEL")
-    if not model:
-        raise SystemExit("set CRITIC_MODEL (and CRITIC_BASE_URL for a local server)")
-    key = os.environ.get("CRITIC_API_KEY") or os.environ.get("OPENAI_API_KEY") or "none"
-    body = {"model": model, "messages": messages, "response_format": {"type": "json_object"}}
-    req = urllib.request.Request(base_url.rstrip("/") + "/chat/completions", data=json.dumps(body).encode(),
+def api_key():
+    """CRITIC_API_KEY, OPENAI_API_KEY, or OPENAI_KEY= in project/.env (where agent/probe.py reads it)."""
+    key = os.environ.get("CRITIC_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    if key:
+        return key
+    env = HERE.parent.parent / "project" / ".env"
+    if env.exists():
+        for line in env.read_text().splitlines():
+            if line.startswith("OPENAI_KEY="):
+                return line.split("=", 1)[1].strip().strip("'\"")
+    return "none"
+
+
+def post(url, body, key):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
-    with urllib.request.urlopen(req, timeout=600) as response:
-        return json.load(response)["choices"][0]["message"].get("content") or ""
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(req, timeout=900) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode()[:500]
+            if err.code not in (408, 429, 500, 502, 503, 504) or attempt == 4:
+                raise RuntimeError(f"HTTP {err.code}: {detail}")
+        except (urllib.error.URLError, TimeoutError):
+            if attempt == 4:
+                raise
+        time.sleep(min(60, 4 * 2 ** attempt))
+
+
+def chat(messages):
+    """One critic answer. The OpenAI API goes through the Responses API, as agent/probe.py does for
+    gpt-6.1-sol; any other base URL (a local vLLM server) through chat completions."""
+    base_url = os.environ.get("CRITIC_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    model = os.environ.get("CRITIC_MODEL", DEFAULT_MODEL)
+    key = api_key()
+    if "api.openai.com" in base_url:
+        system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+        turns = [{"role": m["role"], "content": m["content"]} for m in messages if m["role"] != "system"]
+        body = {"model": model, "instructions": system, "input": turns, "store": False,
+                "reasoning": {"effort": os.environ.get("CRITIC_EFFORT", DEFAULT_EFFORT)},
+                "max_output_tokens": 32000, "text": {"format": {"type": "json_object"}}}
+        resp = post(base_url + "/responses", body, key)
+        return next(c["text"] for o in resp["output"] if o["type"] == "message" for c in o["content"]
+                    if c["type"] == "output_text")
+    body = {"model": model, "messages": messages, "response_format": {"type": "json_object"}}
+    resp = post(base_url + "/chat/completions", body, key)
+    return resp["choices"][0]["message"].get("content") or ""
 
 
 def to_patches(answer, cluster):
@@ -173,7 +216,7 @@ def propose(rows, accepted=(), rejected=(), chat=chat, runs=None):
     if outside:
         raise ValueError(f"the critic reads ledger {loop.CRITIC_LEDGER} only; got {outside[0]}")
     raw = Path(path).read_bytes()
-    critic_model = os.environ.get("CRITIC_MODEL", "")
+    critic_model = os.environ.get("CRITIC_MODEL", DEFAULT_MODEL) + "@" + os.environ.get("CRITIC_EFFORT", DEFAULT_EFFORT)
     key = hashlib.sha1(json.dumps([hashlib.sha256(raw).hexdigest(), list(accepted), list(rejected),
                                    critic_model]).encode()).hexdigest()[:10]
     name = f"llm_{key}"
