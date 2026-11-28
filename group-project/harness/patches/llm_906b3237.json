@@ -1,0 +1,9 @@
+{
+  "id": "llm_906b3237",
+  "root_cause": "prompt_ambiguity",
+  "harness_dim": "P",
+  "target_cluster": "who_when",
+  "evidence": "Clearance reasoning relied on transaction consistency or asserted normal posting behavior without establishing whether the user's timing concentration was normal after accounting for overall activity.",
+  "op": "add_procedure",
+  "text": "For weekend, off-hours or delayed postings, call conditional_share for the matching slice and compare the user's share of that slice with their share of all entries and the median user's relative concentration; treat substantial unexplained excess concentration as independent adverse evidence that ordinary amounts and matching related transactions do not explain, but do not flag solely for high posting volume or a slight median excess, and do not let ordinary concentration override other adverse evidence."
+}

@@ -1,0 +1,9 @@
+{
+  "id": "llm_e045a682",
+  "root_cause": "skill_missing",
+  "harness_dim": "T",
+  "target_cluster": "who_when",
+  "evidence": "Timing-flagged entries were cleared without measuring the posting user's concentration in the relevant timing slice relative to overall activity and the median user's concentration.",
+  "op": "add_tool",
+  "tool": "conditional_share"
+}

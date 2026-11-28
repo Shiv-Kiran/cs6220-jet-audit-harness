@@ -1,0 +1,9 @@
+{
+  "id": "llm_bb7ecee1",
+  "root_cause": "skill_missing",
+  "harness_dim": "T",
+  "target_cluster": "who_when",
+  "evidence": "The cleared entries were investigated without a direct measure of the posting user's concentration in the relevant timing slice relative to overall activity and peers.",
+  "op": "add_tool",
+  "tool": "conditional_share"
+}

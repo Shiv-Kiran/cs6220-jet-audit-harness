@@ -1,0 +1,20 @@
+toy conflict patch: accepted=False performance=True risk=False disagreement=True
+  recall 0.000 -> 1.000  weighted f1 0.000 -> 0.404 (prevalence 0.0328, fp weight 17.7)  sample f1 0.000 -> 0.923  stable_flip=0.100  subtype_drop={6: -1.0}  small types lost={}
+model Qwen/Qwen3-30B-A3B  critic llm  critic sample on A: 400
+stable set: 972 cases right in all 3 baseline runs (first run alone: 1244)
+  noise floor (leave-one-out stable flips): 7.95%, 9.58%, 8.47%; stable_ok limit 2%
+round 1: critic on A: miss cluster of 71 -> proposes llm_c25a0e0e99 (llm_d1f39f41, llm_45e8c61e, llm_8a4fe1c4)
+  gate on B: accepted=False performance=True risk=False disagreement=True
+  recall 0.561 -> 0.802  weighted f1 0.097 -> 0.110 (prevalence 0.0328, fp weight 19.7)  sample f1 0.543 -> 0.654  stable_flip=0.254  subtype_drop={1: -0.008, 2: -0.15, 3: -0.5, 4: -0.25, 5: -0.1, 6: -0.316, 7: -0.148}  small types lost={8: 0}
+  untraceable 0.674 -> 0.538
+  -> branches diverge here: the performance branch takes this proposal, the risk branch does not
+round 2 [risk branch]: critic on A: miss cluster of 72 -> proposes llm_d1df7f95b9 (llm_bb7ecee1, llm_a6f9ab59)
+risk branch harness: v0
+  next run needed: ledger B, patches ['llm_bb7ecee1', 'llm_a6f9ab59']
+    MODEL=Qwen/Qwen3-30B-A3B WORKERS=16 LEDGER=B PATCHES=llm_bb7ecee1,llm_a6f9ab59 OUT=runs/Qwen_Qwen3-30B-A3B_B_8f8a1e4c5f_w16.jsonl sbatch --gres=gpu:h200:1 --export=ALL sft_cluster/job_ice_run.sh
+performance branch harness: v_llm_d1f39f41+llm_45e8c61e+llm_8a4fe1c4
+  next run needed: ledger A, patches ['llm_d1f39f41', 'llm_45e8c61e', 'llm_8a4fe1c4']
+    MODEL=Qwen/Qwen3-30B-A3B WORKERS=16 N=400 LEDGER=A PATCHES=llm_d1f39f41,llm_45e8c61e,llm_8a4fe1c4 OUT=runs/Qwen_Qwen3-30B-A3B_A_abdcbd5590_w16.jsonl sbatch --gres=gpu:h200:1 --export=ALL sft_cluster/job_ice_run.sh
+confirm on C: round 1 (shared) v0 + llm_d1f39f41, llm_45e8c61e, llm_8a4fe1c4
+  run needed: ledger C, patches ['llm_d1f39f41', 'llm_45e8c61e', 'llm_8a4fe1c4']
+    MODEL=Qwen/Qwen3-30B-A3B WORKERS=16 LEDGER=C PATCHES=llm_d1f39f41,llm_45e8c61e,llm_8a4fe1c4 OUT=runs/Qwen_Qwen3-30B-A3B_C_abdcbd5590_w16.jsonl sbatch --gres=gpu:h200:1 --export=ALL sft_cluster/job_ice_run.sh
