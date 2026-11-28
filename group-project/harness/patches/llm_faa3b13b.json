@@ -1,0 +1,11 @@
+{
+  "id": "llm_faa3b13b",
+  "root_cause": "middleware_mismatch",
+  "harness_dim": "Mid",
+  "target_cluster": "timing_rate",
+  "evidence": "The investigator repeatedly cleared timing-flagged entries using transaction consistency without obtaining comparative timing-rate evidence.",
+  "op": "set_middleware",
+  "middleware": {
+    "force_peer_rate": true
+  }
+}

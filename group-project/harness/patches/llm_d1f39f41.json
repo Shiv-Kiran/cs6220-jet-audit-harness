@@ -1,0 +1,10 @@
+{
+  "id": "llm_d1f39f41",
+  "root_cause": "skill_missing",
+  "harness_dim": "T",
+  "target_cluster": "timing_rate",
+  "evidence": "The cleared timing anomalies were investigated without a tool that directly compares the posting user's timing rates with peer rates.",
+  "op": "add_tool",
+  "tool": "peer_rate",
+  "enrich_user_profile": true
+}

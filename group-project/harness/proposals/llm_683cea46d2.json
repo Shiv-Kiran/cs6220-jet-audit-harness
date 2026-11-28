@@ -1,0 +1,33 @@
+{
+ "name": "llm_683cea46d2",
+ "proposal": {
+  "abstain": null,
+  "group": "llm_683cea46d2",
+  "cluster": "miss",
+  "size": 105,
+  "patches": [
+   "llm_44d4be04",
+   "llm_faa3b13b",
+   "llm_8ce4ba5f"
+  ]
+ },
+ "critic_model": "gpt-6.1-sol@high",
+ "a_run": "bds-2026-group12_qwen3-30b-a3b-audit-triage-rl_A_v0_w16.jsonl",
+ "accepted": [],
+ "rejected": [],
+ "transcript": [
+  "{\n  \"abstain\": null,\n  \"cluster\": \"timing_rate\",\n  \"patches\": [\n    {\n      \"op\": \"add_tool\",\n      \"tool\": \"peer_rate\",\n      \"root_cause\": \"skill_missing\",\n      \"harness_dim\": \"T\",\n      \"evidence\": \"Cleared timing-flagged entries lacked a direct comparison between the posting user's matching timing rate and the peer median.\"\n    },\n    {\n      \"op\": \"set_middleware\",\n      \"middleware\": {\n        \"force_peer_rate\": true\n      },\n      \"root_cause\": \"middleware_mismatch\",\n      \"harness_dim\": \"Mid\",\n      \"evidence\": \"The investigator repeatedly cleared timing-flagged entries using transaction consistency without obtaining comparative timing-rate evidence.\"\n    },\n    {\n      \"op\": \"add_procedure\",\n      \"text\": \"For timing flags, compare the matching user rate from peer_rate with the peer median, not the peer maximum; evaluate unexplained elevation separately from transaction consistency, since ordinary amounts, familiar accounts and matching related entries do not explain timing, but do not treat an above-median rate alone as conclusive or let a normal timing rate override independent adverse evidence.\",\n      \"root_cause\": \"prompt_ambiguity\",\n      \"harness_dim\": \"P\",\n      \"evidence\": \"The cleared cases treated matching transactions and ordinary amounts as explanations for timing deviations that those facts did not address.\"\n    }\n  ]\n}"
+ ],
+ "patches": [
+  "llm_44d4be04",
+  "llm_faa3b13b",
+  "llm_8ce4ba5f"
+ ],
+ "cluster": "miss",
+ "marks": [
+  3,
+  4,
+  5,
+  6
+ ]
+}

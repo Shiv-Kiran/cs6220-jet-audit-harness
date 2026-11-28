@@ -1,0 +1,10 @@
+{
+  "id": "llm_44d4be04",
+  "root_cause": "skill_missing",
+  "harness_dim": "T",
+  "target_cluster": "timing_rate",
+  "evidence": "Cleared timing-flagged entries lacked a direct comparison between the posting user's matching timing rate and the peer median.",
+  "op": "add_tool",
+  "tool": "peer_rate",
+  "enrich_user_profile": true
+}

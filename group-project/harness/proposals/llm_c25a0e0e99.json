@@ -1,0 +1,33 @@
+{
+ "name": "llm_c25a0e0e99",
+ "proposal": {
+  "abstain": null,
+  "group": "llm_c25a0e0e99",
+  "cluster": "miss",
+  "size": 71,
+  "patches": [
+   "llm_d1f39f41",
+   "llm_45e8c61e",
+   "llm_8a4fe1c4"
+  ]
+ },
+ "critic_model": "gpt-6.1-sol@high",
+ "a_run": "Qwen_Qwen3-30B-A3B_A_v0_w16.jsonl",
+ "accepted": [],
+ "rejected": [],
+ "transcript": [
+  "{\n  \"abstain\": null,\n  \"cluster\": \"timing_rate\",\n  \"patches\": [\n    {\n      \"op\": \"add_tool\",\n      \"tool\": \"peer_rate\",\n      \"root_cause\": \"skill_missing\",\n      \"harness_dim\": \"T\",\n      \"evidence\": \"The cleared timing anomalies were investigated without a tool that directly compares the posting user's timing rates with peer rates.\"\n    },\n    {\n      \"op\": \"set_middleware\",\n      \"middleware\": {\n        \"force_peer_rate\": true\n      },\n      \"root_cause\": \"middleware_mismatch\",\n      \"harness_dim\": \"Mid\",\n      \"evidence\": \"The auditor cleared weekend, off-hours and delayed postings based on recurrence or transaction consistency without obtaining a peer-rate comparison.\"\n    },\n    {\n      \"op\": \"add_procedure\",\n      \"text\": \"For each applicable timing slice, compare the user's within-user rate with the peer median, not the peer maximum or raw occurrence counts; historical recurrence, ordinary amounts and matching related transactions do not by themselves explain a materially elevated timing rate, but exceeding the median alone is not sufficient to flag an entry, and being at or below it must not override independent account, amount or linkage concerns.\",\n      \"root_cause\": \"prompt_ambiguity\",\n      \"harness_dim\": \"P\",\n      \"evidence\": \"The auditor treated prior similar postings and valid transaction linkage as sufficient clearance evidence without resolving whether the timing pattern was disproportionately frequent.\"\n    }\n  ]\n}"
+ ],
+ "patches": [
+  "llm_d1f39f41",
+  "llm_45e8c61e",
+  "llm_8a4fe1c4"
+ ],
+ "cluster": "miss",
+ "marks": [
+  3,
+  4,
+  5,
+  6
+ ]
+}

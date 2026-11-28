@@ -1,0 +1,9 @@
+{
+  "id": "llm_8a4fe1c4",
+  "root_cause": "prompt_ambiguity",
+  "harness_dim": "P",
+  "target_cluster": "timing_rate",
+  "evidence": "The auditor treated prior similar postings and valid transaction linkage as sufficient clearance evidence without resolving whether the timing pattern was disproportionately frequent.",
+  "op": "add_procedure",
+  "text": "For each applicable timing slice, compare the user's within-user rate with the peer median, not the peer maximum or raw occurrence counts; historical recurrence, ordinary amounts and matching related transactions do not by themselves explain a materially elevated timing rate, but exceeding the median alone is not sufficient to flag an entry, and being at or below it must not override independent account, amount or linkage concerns."
+}
