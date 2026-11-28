@@ -1,0 +1,24 @@
+{
+ "cases": 1998,
+ "anomalies": 798,
+ "roc_auc": 0.7823344820384294,
+ "ap": 0.20012625898680336,
+ "recall@56": 0.3464753473101442,
+ "recall@193": 0.5397828094238685,
+ "recall@56_by_marking": {
+  "1": 1.0,
+  "2": 1.0,
+  "3": 0.026,
+  "4": 0.034,
+  "5": 0.081,
+  "6": 0.237,
+  "7": 1.0,
+  "8": 0.002
+ },
+ "model": "bds-2026-group12/qwen3-30b-a3b-audit-triage-rl",
+ "ledger": "A",
+ "sample_parse_rate": 1.0,
+ "cases_without_score": 0,
+ "untraceable_claim_rate": 0.00017611835153222966,
+ "completion_tokens_per_case": 900.5185185185185
+}
