@@ -768,20 +768,17 @@ def _print_report(title, report):
     )
 
 
-def main():
-    toy = _toy()
-    _print_report("toy conflict patch", toy)
+def gate_baseline():
+    """MODEL's v0 run on ledger B, its repeats, the stable set and the noise floor; None if the run is missing.
 
-    print(f"model {MODEL}  critic {CRITIC}  critic sample on {CRITIC_LEDGER}: {SETUP['critic_sample'] or 'all'}")
+    The gate compares against the first run; the repeats only decide which cases count as stable.
+    """
     base_path = RUNS / f"{TAG}_{SETUP['baseline']}.jsonl"
     if not base_path.exists():
-        print("full ledger-B v0 run is not on disk; critic and admission skipped. The baseline and its repeats:")
-        for name in [SETUP["baseline"]] + SETUP["repeats"]:
-            print("    " + run_command(GATE_LEDGER, [], out=run_out(GATE_LEDGER, [], name=name)))
-        return
+        return None
     base_rows, base_rate, base_patches = load_run(base_path, "B")
-    # Stable set from every baseline repeat on disk. The gate compares against
-    # base_rows (the first run); the repeats only decide which cases count as stable.
+    if base_patches:
+        raise SystemExit(f"the loop starts from v0; {base_path.name} applies {base_patches}")
     repeats = [base_rows]
     for suffix in BASELINE_REPEATS:
         path = RUNS / f"{TAG}_{suffix}.jsonl"
@@ -791,17 +788,30 @@ def main():
         if patches != base_patches:
             raise SystemExit(f"{path.name} applies {patches}, not the baseline's {base_patches}")
         repeats.append(rows)
-    stable = stable_ids(*repeats)
+    return {"rows": base_rows, "rate": base_rate, "repeats": repeats,
+            "stable": stable_ids(*repeats), "floor": noise_floor(repeats)}
+
+
+def main():
+    toy = _toy()
+    _print_report("toy conflict patch", toy)
+
+    print(f"model {MODEL}  critic {CRITIC}  critic sample on {CRITIC_LEDGER}: {SETUP['critic_sample'] or 'all'}")
+    baseline = gate_baseline()
+    if baseline is None:
+        print("full ledger-B v0 run is not on disk; critic and admission skipped. The baseline and its repeats:")
+        for name in [SETUP["baseline"]] + SETUP["repeats"]:
+            print("    " + run_command(GATE_LEDGER, [], out=run_out(GATE_LEDGER, [], name=name)))
+        return
+    base_rows, base_rate, repeats, stable = (baseline[k] for k in ("rows", "rate", "repeats", "stable"))
     print(f"stable set: {len(stable)} cases right in all {len(repeats)} baseline runs "
           f"(first run alone: {len(stable_ids(base_rows))})")
-    floor = noise_floor(repeats)
+    floor = baseline["floor"]
     if floor:
         print(f"  noise floor (leave-one-out stable flips): "
               f"{', '.join(f'{rate:.2%}' for rate in floor)}; stable_ok limit 2%")
     else:
         print("  one baseline run only: run-to-run noise counts as patch damage in stable_ok")
-    if base_patches:
-        raise SystemExit(f"the loop starts from v0; {base_path.name} applies {base_patches}")
     # Critic-driven rounds: the critic reads each branch's current harness on ledger A,
     # the gates decide on ledger B. Runs come from disk by the patch list they recorded.
     critic = None

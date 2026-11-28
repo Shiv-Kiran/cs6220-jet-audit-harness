@@ -14,7 +14,9 @@
 #     sbatch --export=ALL sft_cluster/job_ice_run.sh
 #
 #   LEDGER  A (the critic reads its failures), B (the gates decide on it), or
-#           C (a disagreement is rerun here to see if it recurs; C never decides)
+#           C (a disagreement is rerun here to see if it recurs; C never decides).
+#           D is the E7 test set: it runs only with FINAL=1, on all of D, and each
+#           D run is logged to runs/final_D.log.
 #   PATCHES comma-separated patch ids, in order; empty means v0
 #   OUT     output jsonl; a rerun resumes by skipping entry ids already in it
 #   WORKERS cases sent to vLLM at once (default 4). At 4 the L40S is about 11% used
@@ -58,7 +60,17 @@ if ! [[ "$WORKERS" =~ ^[1-9][0-9]*$ ]]; then
 fi
 case "$LEDGER" in
   A|B|C) ;;
-  *) echo "LEDGER must be A, B or C, not $LEDGER (D is held out)"; exit 1 ;;
+  D)
+    # D is the E7 test set, run once per frozen harness after every decision is made.
+    if [ "${FINAL:-}" != "1" ]; then
+      echo "LEDGER=D is held out for E7; set FINAL=1 only once v0, the static system and Hk are frozen"; exit 1
+    fi
+    if [ "$N" != "100000" ]; then
+      echo "a D run covers all of D; unset N"; exit 1
+    fi
+    mkdir -p runs
+    echo "$(date -Is) $USER MODEL=$MODEL PATCHES=${PATCHES:-v0} OUT=$OUT" >> runs/final_D.log ;;
+  *) echo "LEDGER must be A, B, C, or D with FINAL=1, not $LEDGER"; exit 1 ;;
 esac
 if [ -z "$PATCHES" ]; then
   WHICH=(--harness v0)
