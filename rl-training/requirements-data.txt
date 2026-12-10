@@ -1,0 +1,5 @@
+# Python 3.9 recommended for exact reproduction of the Zenodo DIB generator notebook.
+# pandas < 3.0 ensures deterministic JSON serialization and value_counts tie ordering.
+numpy>=1.23.1,<2.0
+pandas>=1.4.3,<3.0
+pyarrow>=12.0.0

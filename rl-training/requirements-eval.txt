@@ -1,0 +1,9 @@
+# Evaluation and sampling dependencies (on top of PyTorch + CUDA).
+# Scoring scripts use pure NumPy (no scikit-learn dependency).
+# For RL training, install Miles v0.1.3 + Megatron-LM + emerging-optimizers 0.3.0 + SGLang 0.5.23
+# (see README.md for installation instructions).
+numpy>=1.24.0
+pandas>=1.4.3,<3.0
+safetensors>=0.4.0
+transformers>=4.51.0
+sglang==0.5.23
