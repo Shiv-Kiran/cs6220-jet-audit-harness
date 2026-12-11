@@ -249,6 +249,55 @@ def traceable(claim, evidence):
     return value.lower() in text.lower()
 
 
+# Scoring rule for the gates (issue #2 item 8). traceable() above stays as it is:
+# probe_openai.py's force_clearance retry calls it during a run, so changing it
+# would change new runs and break comparison with the committed ones.
+NUMBER = re.compile(r"\d+(?:\.\d+)?")  # unsigned: "2023-01-02" must not yield -01, -02
+
+
+def claim_numbers(text):
+    """Numbers in a claim's text. Thousands separators go first, so "7,369" is 7369."""
+    return [float(n) for n in NUMBER.findall(re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text))]
+
+
+def evidence_numbers(text):
+    """Numbers in an evidence text, tokenized: "3556.67" is one number and never matches 6.6."""
+    return [float(n) for n in NUMBER.findall(text)]
+
+
+def number_supported(x, numbers):
+    """Is one number from a claim backed by the numbers in its cited evidence?
+
+    Backed means equal to an evidence number (the old 0.006 tolerance), or the same
+    number written as a percent: "18.21%" for a rate of 0.1821. Ratios the model
+    computed itself are not accepted: with dozens of numbers per evidence text,
+    almost any small value is some a / b by chance.
+    """
+    for n in numbers:
+        if abs(n - x) < 0.006 or abs(n - x / 100) < 0.0006:
+            return True
+    return False
+
+
+def numbers_traceable(claim, evidence):
+    """Every number in the claim must be backed by the cited evidence, whether the
+    claim is a bare value ("4.64") or a sentence ("510 out of 7369 entries").
+    A claim with no numbers must appear verbatim, as in traceable()."""
+    if not isinstance(claim, dict):
+        return False
+    text = evidence.get(claim.get("evidence_id"))
+    if text is None:
+        return False
+    value = claim_text(claim)
+    if not value:
+        return False
+    found = claim_numbers(value)
+    if not found:
+        return value.lower() in text.lower()
+    numbers = evidence_numbers(text)
+    return all(number_supported(x, numbers) for x in found)
+
+
 def run(args):
     key = next(line.split("=", 1)[1].strip().strip("'\"") for line in ENV.read_text().splitlines()
                if line.startswith("OPENAI_KEY="))
@@ -299,13 +348,14 @@ def score(args):
     precision = tp * w_anom / (tp * w_anom + fp * w_norm) if tp + fp else float("nan")
     claims = [(c, r["evidence"]) for r in results for c in r["finding"]["claims"]]
     untraceable = np.mean([not traceable(c, ev) for c, ev in claims]) if claims else float("nan")
+    unbacked = np.mean([not numbers_traceable(c, ev) for c, ev in claims]) if claims else float("nan")
     print(f"cases={len(df)} (anomalies {n_anom}, normals {n_norm})  cost=${df['cost'].sum():.2f} "
           f"(${df['cost'].mean():.3f}/case)  turns={df['turns'].mean():.1f}  latency p50={df['latency'].median():.0f}s "
           f"p95={df['latency'].quantile(.95):.0f}s  reasoning tokens/case={df['reasoning'].mean():.0f}")
     print(f"within-candidate recall={recall:.3f}  natural-prevalence precision={precision:.3f}  "
           f"sample accuracy={(df['flag'] == (df['label'] == 1)).mean():.3f}  false-positive rate={fp / n_norm:.3f}")
     print(f"review cases per 1,000 candidates={1000 * (tp * w_anom + fp * w_norm) / len(cand):.0f} (JET alone: 1000)  "
-          f"untraceable claims={untraceable:.3f} of {len(claims)}")
+          f"untraceable claims={untraceable:.3f} of {len(claims)}  (numbers not in evidence={unbacked:.3f})")
     print("recall by marking:", df[df["label"] == 1].groupby("marking")["flag"].agg(["mean", "size"]).round(2).to_dict("index"))
     print("flag rate by linked_user_mismatch (normals):",
           df[df["label"] == 0].groupby("linked_user_mismatch")["flag"].mean().round(2).to_dict())
