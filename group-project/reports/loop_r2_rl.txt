@@ -1,0 +1,16 @@
+toy conflict patch: accepted=False performance=True risk=False disagreement=True
+  recall 0.000 -> 1.000  weighted f1 0.000 -> 0.404 (prevalence 0.0328, fp weight 17.7)  sample f1 0.000 -> 0.923  stable_flip=0.100  subtype_drop={6: -1.0}  small types lost={}
+model bds-2026-group12/qwen3-30b-a3b-audit-triage-rl  critic llm  critic sample on A: 400
+stable set: 1335 cases right in all 3 baseline runs (first run alone: 1394)
+  noise floor (leave-one-out stable flips): 1.04%, 1.69%, 1.69%; stable_ok limit 2%
+round 1: critic on A: miss cluster of 105 -> proposes llm_683cea46d2 (llm_44d4be04, llm_faa3b13b, llm_8ce4ba5f)
+  gate on B: accepted=False performance=False risk=False disagreement=False
+  recall 0.367 -> 0.680  weighted f1 0.192 -> 0.100 (prevalence 0.0328, fp weight 19.7)  sample f1 0.492 -> 0.595  stable_flip=0.301  subtype_drop={1: -0.008, 2: -0.133, 3: -0.358, 4: -0.208, 5: -0.34, 6: -0.5, 7: -0.519}  small types lost={8: -1}
+  untraceable 0.820 -> 0.573
+round 2: critic on A: miss cluster of 110 -> proposes llm_ec120be39f (llm_e045a682, llm_906b3237)
+risk branch harness: v0
+  next run needed: ledger B, patches ['llm_e045a682', 'llm_906b3237']
+    MODEL=bds-2026-group12/qwen3-30b-a3b-audit-triage-rl WORKERS=16 LEDGER=B PATCHES=llm_e045a682,llm_906b3237 OUT=runs/bds-2026-group12_qwen3-30b-a3b-audit-triage-rl_B_c7cc8f0c49_w16.jsonl sbatch --gres=gpu:h200:1 --export=ALL sft_cluster/job_ice_run.sh
+performance branch harness: v0
+  next run needed: ledger B, patches ['llm_e045a682', 'llm_906b3237']
+    MODEL=bds-2026-group12/qwen3-30b-a3b-audit-triage-rl WORKERS=16 LEDGER=B PATCHES=llm_e045a682,llm_906b3237 OUT=runs/bds-2026-group12_qwen3-30b-a3b-audit-triage-rl_B_c7cc8f0c49_w16.jsonl sbatch --gres=gpu:h200:1 --export=ALL sft_cluster/job_ice_run.sh

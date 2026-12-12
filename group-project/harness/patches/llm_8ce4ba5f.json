@@ -1,0 +1,9 @@
+{
+  "id": "llm_8ce4ba5f",
+  "root_cause": "prompt_ambiguity",
+  "harness_dim": "P",
+  "target_cluster": "timing_rate",
+  "evidence": "The cleared cases treated matching transactions and ordinary amounts as explanations for timing deviations that those facts did not address.",
+  "op": "add_procedure",
+  "text": "For timing flags, compare the matching user rate from peer_rate with the peer median, not the peer maximum; evaluate unexplained elevation separately from transaction consistency, since ordinary amounts, familiar accounts and matching related entries do not explain timing, but do not treat an above-median rate alone as conclusive or let a normal timing rate override independent adverse evidence."
+}

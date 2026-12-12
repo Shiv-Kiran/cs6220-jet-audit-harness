@@ -1,0 +1,11 @@
+{
+  "id": "llm_45e8c61e",
+  "root_cause": "middleware_mismatch",
+  "harness_dim": "Mid",
+  "target_cluster": "timing_rate",
+  "evidence": "The auditor cleared weekend, off-hours and delayed postings based on recurrence or transaction consistency without obtaining a peer-rate comparison.",
+  "op": "set_middleware",
+  "middleware": {
+    "force_peer_rate": true
+  }
+}

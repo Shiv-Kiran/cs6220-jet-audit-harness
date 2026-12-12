@@ -1,0 +1,9 @@
+{
+  "id": "llm_a6f9ab59",
+  "root_cause": "prompt_ambiguity",
+  "harness_dim": "P",
+  "target_cluster": "who_when",
+  "evidence": "The auditor cleared timing anomalies using transaction consistency and account familiarity without resolving whether the user's participation in the timing slice was disproportionately concentrated.",
+  "op": "add_procedure",
+  "text": "For weekend, off-hours or delayed postings, call conditional_share for each applicable slice and compare the user's slice share relative to their overall entry share with the median-user concentration; a substantial, historically supported excess warrants follow-up unless evidence explains the timing concentration itself, whereas ordinary amounts, familiar accounts and matching transactions explain other dimensions but not that concentration; do not flag solely because of a large raw slice share, a small sample or a marginal excess over the median, and preserve independent account, amount and linkage findings."
+}

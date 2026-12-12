@@ -1,0 +1,37 @@
+{
+ "name": "llm_d1df7f95b9",
+ "proposal": {
+  "abstain": null,
+  "group": "llm_d1df7f95b9",
+  "cluster": "miss",
+  "size": 72,
+  "patches": [
+   "llm_bb7ecee1",
+   "llm_a6f9ab59"
+  ]
+ },
+ "critic_model": "gpt-6.1-sol@high",
+ "a_run": "Qwen_Qwen3-30B-A3B_A_v0_w16.jsonl",
+ "accepted": [],
+ "rejected": [
+  "llm_d1f39f41",
+  "llm_45e8c61e",
+  "llm_8a4fe1c4"
+ ],
+ "transcript": [
+  "{\n  \"abstain\": null,\n  \"cluster\": \"who_when\",\n  \"patches\": [\n    {\n      \"op\": \"add_tool\",\n      \"tool\": \"conditional_share\",\n      \"root_cause\": \"skill_missing\",\n      \"harness_dim\": \"T\",\n      \"evidence\": \"The cleared entries were investigated without a direct measure of the posting user's concentration in the relevant timing slice relative to overall activity and peers.\"\n    },\n    {\n      \"op\": \"add_procedure\",\n      \"text\": \"For weekend, off-hours or delayed postings, call conditional_share for each applicable slice and compare the user's slice share relative to their overall entry share with the median-user concentration; a substantial, historically supported excess warrants follow-up unless evidence explains the timing concentration itself, whereas ordinary amounts, familiar accounts and matching transactions explain other dimensions but not that concentration; do not flag solely because of a large raw slice share, a small sample or a marginal excess over the median, and preserve independent account, amount and linkage findings.\",\n      \"root_cause\": \"prompt_ambiguity\",\n      \"harness_dim\": \"P\",\n      \"evidence\": \"The auditor cleared timing anomalies using transaction consistency and account familiarity without resolving whether the user's participation in the timing slice was disproportionately concentrated.\"\n    }\n  ]\n}"
+ ],
+ "patches": [
+  "llm_bb7ecee1",
+  "llm_a6f9ab59"
+ ],
+ "cluster": "miss",
+ "marks": [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6
+ ]
+}

@@ -14,11 +14,17 @@ run with agent/probe_openai.py --patches. A run is gated only if the patch list 
 recorded is exactly accepted + proposal, so a rejected patch can never come back
 inside a later run, and each decision is about one proposal.
 
-propose() is a code critic. A model critic can replace it later. It must return
-patch ids from harness/patches, or an abstention. It must not return free text.
+propose() is a code critic. harness/critic_llm.py is the model critic: it writes
+typed patches into harness/patches and returns their ids, or an abstention. Either
+must return patch ids from harness/patches, never free text.
+
+Which model's runs and which critic come from the environment:
+  LOOP_MODEL   a key of SETUPS (default Qwen/Qwen2.5-32B-Instruct-AWQ)
+  LOOP_CRITIC  table (propose(), default) or llm (harness/critic_llm.py)
 """
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -35,16 +41,36 @@ from whitelist import validate
 
 PATCHES = Path(__file__).resolve().parent / "patches"
 RUNS = ROOT / "runs"
-TAG = "Qwen_Qwen2.5-32B-Instruct-AWQ"
-MODEL = "Qwen/Qwen2.5-32B-Instruct-AWQ"
+# Per model: the B baseline run and its repeats (file names after the tag), the
+# WORKERS its runs use, the GPU they must run on, and how many ledger-A cases
+# (a prefix of case_order) the critic reads. None means all of A.
+SETUPS = {
+    "Qwen/Qwen2.5-32B-Instruct-AWQ": {
+        "baseline": "v0_full", "repeats": ["v0_full_r2", "v0_full_r3"],
+        "workers": 4, "gpu": "l40s", "critic_sample": None},
+    "Qwen/Qwen3-30B-A3B": {
+        "baseline": "B_v0_full_w16", "repeats": ["B_v0_full_r2_w16", "B_v0_full_r3_w16"],
+        "workers": 16, "gpu": "h200", "critic_sample": 400},
+    "bds-2026-group12/qwen3-30b-a3b-audit-triage-rl": {
+        "baseline": "B_v0_full_w16", "repeats": ["B_v0_full_r2_w16", "B_v0_full_r3_w16"],
+        "workers": 16, "gpu": "h200", "critic_sample": 400},
+}
+MODEL = os.environ.get("LOOP_MODEL", "Qwen/Qwen2.5-32B-Instruct-AWQ")
+if MODEL not in SETUPS:
+    raise SystemExit(f"LOOP_MODEL {MODEL!r} is not in SETUPS: {sorted(SETUPS)}")
+SETUP = SETUPS[MODEL]
+TAG = MODEL.replace("/", "_")
+CRITIC = os.environ.get("LOOP_CRITIC", "table")
+if CRITIC not in ("table", "llm"):
+    raise SystemExit(f"LOOP_CRITIC must be table or llm, not {CRITIC!r}")
 # The critic reads failures on this ledger only; the gates decide on GATE_LEDGER.
 CRITIC_LEDGER = "A"
 GATE_LEDGER = "B"
 # A B disagreement is rerun here to see if it recurs. C never decides.
 CONFIRM_LEDGER = "C"
 MAX_ROUNDS = 5
-# Repeated runs of the v0 baseline, same setup as v0_full. Used only for the stable set.
-BASELINE_REPEATS = ["v0_full_r2", "v0_full_r3"]
+# Repeated runs of the v0 baseline, same setup as the baseline. Used only for the stable set.
+BASELINE_REPEATS = SETUP["repeats"]
 MIN_CLUSTER = 10
 # The gate's F1 weights normals back to the candidate pool's anomaly rate. It is
 # taken from ledger A, never from the ledger being gated.
@@ -81,6 +107,20 @@ GROUPS = {
     "account": {"patches": ["account_rarity", "linkage_check", "keep_other_signal", "force_hold"],
                 "cluster": "miss", "marks": (7, 8), "after": ["clearance"]},
 }
+
+
+PROPOSALS = Path(__file__).resolve().parent / "proposals"
+
+
+def group_spec(name):
+    """A critic group: one of GROUPS, or a group the LLM critic wrote to harness/proposals."""
+    if name in GROUPS:
+        return GROUPS[name]
+    path = PROPOSALS / f"{name}.json"
+    if not path.exists():
+        raise ValueError(f"unknown critic group {name!r}")
+    spec = load_json(path)
+    return {"patches": spec["patches"], "cluster": spec["cluster"], "marks": tuple(spec["marks"]), "after": []}
 
 
 def load_patch(patch_id):
@@ -258,14 +298,14 @@ def admit(base_rows, new_rows, proposal, base_untraceable=0.0, new_untraceable=0
         marks = target_marks(patches)
         is_target = lambda row: row["label"] == 1 and row["marking"] in marks
     else:
-        is_target = cluster_rows(GROUPS[group])
+        is_target = cluster_rows(group_spec(group))
     base, new = _prepare(base_rows, new_rows, is_target, stable if stable is not None else stable_ids(base_rows))
     if prevalence is None:
         prevalence = candidate_prevalence()
     report = decide(base, new, base_untraceable, new_untraceable, prevalence)
     report["patches"] = [patch["id"] for patch in patches]
     report["accepted"] = bool(report[f"{rule}_accept"])
-    report["target_marks"] = sorted(target_marks(patches)) if group is None else sorted(GROUPS[group]["marks"])
+    report["target_marks"] = sorted(target_marks(patches)) if group is None else sorted(group_spec(group)["marks"])
     report["target_group"] = group
     return report
 
@@ -366,26 +406,45 @@ _loaded = {}
 def full_runs():
     """Every complete run on disk, keyed by (ledger, patch list).
 
-    A run counts only if it covers the ledger's whole sample_main, so slices and
-    unfinished runs are skipped. Each key lists its repeats in sorted name order;
-    find_run uses the first (v0_full before v0_full_r2).
+    A run counts only if it covers exactly the cases the loop expects on its
+    ledger (expected_cases), so slices and unfinished runs are skipped. Each key
+    lists its repeats in sorted name order; find_run uses the first (v0_full
+    before v0_full_r2).
     """
     global _full_runs
     if _full_runs is None:
         _full_runs = {}
-        sizes = {}
+        expected = {}
         for path in sorted(RUNS.glob(f"{TAG}_*.jsonl")):
             lines = [line for line in path.read_text().splitlines() if line.strip()]
             if not lines:
                 continue
             first = json.loads(lines[0])
             ledger = first["entry_id"].split("-")[1]
-            if ledger not in sizes:
-                sizes[ledger] = len(pd.read_parquet(ROOT / "data" / "cases" / ledger / "sample_main.parquet"))
-            if len(lines) != sizes[ledger]:
+            if ledger not in expected:
+                expected[ledger] = expected_cases(ledger)
+            if len(lines) != len(expected[ledger]):
+                continue
+            if {json.loads(line)["entry_id"] for line in lines} != expected[ledger]:
                 continue
             _full_runs.setdefault((ledger, tuple(record_patches(first))), []).append(path)
     return _full_runs
+
+
+def expected_cases(ledger):
+    """The entry ids a loop run covers: the first critic_sample cases of case_order
+    on the critic ledger when the setup sets one, else the whole sample_main."""
+    order = pd.read_parquet(ROOT / "data" / "cases" / ledger / "sample_main.parquet").sort_values("case_order")
+    ids = order["entry_id"].tolist()
+    if ledger == CRITIC_LEDGER and SETUP["critic_sample"]:
+        ids = ids[:SETUP["critic_sample"]]
+    return set(ids)
+
+
+def run_path(ledger, patches):
+    """The first run on disk of compose(patches) on ledger, or None (the LLM critic reads its traces)."""
+    paths = full_runs().get((ledger, tuple(patches)))
+    return paths[0] if paths else None
 
 
 def find_run(ledger, patches):
@@ -414,15 +473,36 @@ def find_repeats(ledger, patches):
     return [_load(path, ledger)[0] for path in paths]
 
 
-def run_command(ledger, patches):
-    """The ICE submission that produces the missing run."""
-    name = "v0" if not patches else hashlib.sha1(",".join(patches).encode()).hexdigest()[:10]
-    out = f"runs/{TAG}_{ledger}_{name}.jsonl"
-    return (f"LEDGER={ledger} PATCHES={','.join(patches)} OUT={out} "
-            f"sbatch --export=ALL sft_cluster/job_ice_run.sh")
+def run_out(ledger, patches, model=None, name=None):
+    """The file a loop run of compose(patches) on ledger is written to. name overrides the patch hash
+    (the baseline repeats: B_v0_full_r2_w16 and so on)."""
+    model = model or MODEL
+    setup = SETUPS[model]
+    if name is None:
+        name = ledger + "_" + ("v0" if not patches else hashlib.sha1(",".join(patches).encode()).hexdigest()[:10])
+        if setup["workers"] != 4:
+            name += f"_w{setup['workers']}"
+    return f"runs/{model.replace('/', '_')}_{name}.jsonl"
 
 
-def critic_loop(gate_base, stable, rule="risk", find=find_run, max_rounds=MAX_ROUNDS):
+def run_command(ledger, patches, model=None, out=None, time=None):
+    """The ICE submission that produces the missing run (for model, default LOOP_MODEL)."""
+    model = model or MODEL
+    setup = SETUPS[model]
+    out = out or run_out(ledger, patches, model)
+    workers = setup["workers"]
+    env = f"MODEL={model} " if model != "Qwen/Qwen2.5-32B-Instruct-AWQ" else ""
+    if workers != 4:
+        env += f"WORKERS={workers} "
+    if ledger == CRITIC_LEDGER and setup["critic_sample"]:
+        env += f"N={setup['critic_sample']} "
+    gres = f"--gres=gpu:{setup['gpu']}:1 " if setup["gpu"] != "l40s" else ""
+    limit = f"-t {time} " if time else ""
+    return (f"{env}LEDGER={ledger} PATCHES={','.join(patches)} OUT={out} "
+            f"sbatch {gres}{limit}--export=ALL sft_cluster/job_ice_run.sh")
+
+
+def critic_loop(gate_base, stable, rule="risk", find=find_run, max_rounds=MAX_ROUNDS, critic=None):
     """One branch of the critic-driven loop.
 
     Each round: run compose(accepted) on ledger A; the critic proposes from that
@@ -433,8 +513,10 @@ def critic_loop(gate_base, stable, rule="risk", find=find_run, max_rounds=MAX_RO
     that is not on disk, which it returns as "needs".
 
     gate_base is (rows, untraceable rate) of v0 on ledger B. find(ledger, patches)
-    returns (rows, rate, patches) or None.
+    returns (rows, rate, patches) or None. critic(rows, accepted, rejected) is the
+    critic, propose() by default.
     """
+    critic = critic or propose
     accepted, rejected, rounds = [], [], []
     current_rows, current_rate = gate_base
     needs = None
@@ -443,7 +525,7 @@ def critic_loop(gate_base, stable, rule="risk", find=find_run, max_rounds=MAX_RO
         if found is None:
             needs = (CRITIC_LEDGER, list(accepted))
             break
-        proposal = propose(found[0], accepted, rejected)
+        proposal = critic(found[0], accepted, rejected)
         if proposal["abstain"]:
             rounds.append({"proposal": proposal, "report": None, "base": list(accepted)})
             break
@@ -468,13 +550,13 @@ def critic_loop(gate_base, stable, rule="risk", find=find_run, max_rounds=MAX_RO
             "needs": needs, "harness": harness["id"]}
 
 
-def critic_branches(gate_base, stable, find=find_run, max_rounds=MAX_ROUNDS):
+def critic_branches(gate_base, stable, find=find_run, max_rounds=MAX_ROUNDS, critic=None):
     """Both branches of the critic-driven loop, where they diverge, and what to confirm on C.
 
     The branches share every run until the gates first disagree, because until
     then they have the same accepted list, so the same A run and the same proposal.
     """
-    result = {rule: critic_loop(gate_base, stable, rule, find, max_rounds) for rule in RULES}
+    result = {rule: critic_loop(gate_base, stable, rule, find, max_rounds, critic) for rule in RULES}
     diverged = None
     confirm = []
     for k, (risk, perf) in enumerate(zip(result["risk"]["rounds"], result["performance"]["rounds"])):
@@ -686,17 +768,17 @@ def _print_report(title, report):
     )
 
 
-def main():
-    toy = _toy()
-    _print_report("toy conflict patch", toy)
+def gate_baseline():
+    """MODEL's v0 run on ledger B, its repeats, the stable set and the noise floor; None if the run is missing.
 
-    base_path = RUNS / f"{TAG}_v0_full.jsonl"
+    The gate compares against the first run; the repeats only decide which cases count as stable.
+    """
+    base_path = RUNS / f"{TAG}_{SETUP['baseline']}.jsonl"
     if not base_path.exists():
-        print("full ledger-B v0 run is not on disk; critic and admission skipped")
-        return
+        return None
     base_rows, base_rate, base_patches = load_run(base_path, "B")
-    # Stable set from every baseline repeat on disk. The gate compares against
-    # base_rows (the first run); the repeats only decide which cases count as stable.
+    if base_patches:
+        raise SystemExit(f"the loop starts from v0; {base_path.name} applies {base_patches}")
     repeats = [base_rows]
     for suffix in BASELINE_REPEATS:
         path = RUNS / f"{TAG}_{suffix}.jsonl"
@@ -706,20 +788,36 @@ def main():
         if patches != base_patches:
             raise SystemExit(f"{path.name} applies {patches}, not the baseline's {base_patches}")
         repeats.append(rows)
-    stable = stable_ids(*repeats)
+    return {"rows": base_rows, "rate": base_rate, "repeats": repeats,
+            "stable": stable_ids(*repeats), "floor": noise_floor(repeats)}
+
+
+def main():
+    toy = _toy()
+    _print_report("toy conflict patch", toy)
+
+    print(f"model {MODEL}  critic {CRITIC}  critic sample on {CRITIC_LEDGER}: {SETUP['critic_sample'] or 'all'}")
+    baseline = gate_baseline()
+    if baseline is None:
+        print("full ledger-B v0 run is not on disk; critic and admission skipped. The baseline and its repeats:")
+        for name in [SETUP["baseline"]] + SETUP["repeats"]:
+            print("    " + run_command(GATE_LEDGER, [], out=run_out(GATE_LEDGER, [], name=name)))
+        return
+    base_rows, base_rate, repeats, stable = (baseline[k] for k in ("rows", "rate", "repeats", "stable"))
     print(f"stable set: {len(stable)} cases right in all {len(repeats)} baseline runs "
           f"(first run alone: {len(stable_ids(base_rows))})")
-    floor = noise_floor(repeats)
+    floor = baseline["floor"]
     if floor:
         print(f"  noise floor (leave-one-out stable flips): "
               f"{', '.join(f'{rate:.2%}' for rate in floor)}; stable_ok limit 2%")
     else:
         print("  one baseline run only: run-to-run noise counts as patch damage in stable_ok")
-    if base_patches:
-        raise SystemExit(f"the loop starts from v0; {base_path.name} applies {base_patches}")
     # Critic-driven rounds: the critic reads each branch's current harness on ledger A,
     # the gates decide on ledger B. Runs come from disk by the patch list they recorded.
-    result = critic_branches((base_rows, base_rate), stable)
+    critic = None
+    if CRITIC == "llm":
+        from critic_llm import propose as critic
+    result = critic_branches((base_rows, base_rate), stable, critic=critic)
     diverged = result["diverged_at"]
     longest = max(len(result[rule]["rounds"]) for rule in RULES)
     for k in range(longest):

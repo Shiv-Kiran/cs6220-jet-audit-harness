@@ -1,0 +1,232 @@
+{
+ "stable_limit": 0.02,
+ "models": [
+  {
+   "model": "base",
+   "noise_floor": [
+    0.07954545454545454,
+    0.09581395348837209,
+    0.0847457627118644
+   ],
+   "risk_valid": false,
+   "stable_set": 972,
+   "diverged_at_round": 1,
+   "harness": {
+    "risk": "v0",
+    "performance": "v_llm_d1f39f41+llm_45e8c61e+llm_8a4fe1c4"
+   },
+   "decisions": [
+    {
+     "model": "base",
+     "round": 1,
+     "branch": "shared",
+     "base": [
+      "v0"
+     ],
+     "cluster": "miss",
+     "size": 71,
+     "patches": [
+      "llm_d1f39f41",
+      "llm_45e8c61e",
+      "llm_8a4fe1c4"
+     ],
+     "status": "gated",
+     "performance_accept": true,
+     "risk_accept": false,
+     "disagreement": true,
+     "risk_valid": false,
+     "counts_for_rq2": false,
+     "risk_checks_failed": [
+      "stable_ok"
+     ],
+     "weighted_f1": [
+      0.09726335458484968,
+      0.10979642146046417
+     ],
+     "recall": [
+      0.5610972568578554,
+      0.8017456359102244
+     ],
+     "stable_flip_rate": 0.25411522633744854
+    },
+    {
+     "model": "base",
+     "round": 2,
+     "branch": "performance",
+     "base": [
+      "llm_d1f39f41",
+      "llm_45e8c61e",
+      "llm_8a4fe1c4"
+     ],
+     "cluster": null,
+     "size": 0,
+     "patches": [],
+     "status": "not proposed yet"
+    },
+    {
+     "model": "base",
+     "round": 2,
+     "branch": "risk",
+     "base": [
+      "v0"
+     ],
+     "cluster": "miss",
+     "size": 72,
+     "patches": [
+      "llm_bb7ecee1",
+      "llm_a6f9ab59"
+     ],
+     "status": "gated",
+     "performance_accept": true,
+     "risk_accept": false,
+     "disagreement": true,
+     "risk_valid": false,
+     "counts_for_rq2": false,
+     "risk_checks_failed": [
+      "subtype_ok",
+      "stable_ok"
+     ],
+     "weighted_f1": [
+      0.09726335458484968,
+      0.1265945776443717
+     ],
+     "recall": [
+      0.5610972568578554,
+      0.6122194513715711
+     ],
+     "stable_flip_rate": 0.2273662551440329
+    },
+    {
+     "model": "base",
+     "round": 3,
+     "branch": "risk",
+     "base": [
+      "v0"
+     ],
+     "cluster": null,
+     "size": 0,
+     "patches": [],
+     "status": "not proposed yet"
+    }
+   ],
+   "confirm_on_C": [
+    {
+     "round": 1,
+     "branch": "shared",
+     "patches": [
+      "llm_d1f39f41",
+      "llm_45e8c61e",
+      "llm_8a4fe1c4"
+     ],
+     "recurs": true,
+     "status": "confirmed on C"
+    },
+    {
+     "round": 2,
+     "branch": "risk",
+     "patches": [
+      "llm_bb7ecee1",
+      "llm_a6f9ab59"
+     ],
+     "recurs": null,
+     "status": "C runs needed"
+    }
+   ]
+  },
+  {
+   "model": "RL",
+   "noise_floor": [
+    0.010378057820607857,
+    0.016936671575846832,
+    0.016936671575846832
+   ],
+   "risk_valid": true,
+   "stable_set": 1335,
+   "diverged_at_round": null,
+   "harness": {
+    "risk": "v0",
+    "performance": "v0"
+   },
+   "decisions": [
+    {
+     "model": "RL",
+     "round": 1,
+     "branch": "shared",
+     "base": [
+      "v0"
+     ],
+     "cluster": "miss",
+     "size": 105,
+     "patches": [
+      "llm_44d4be04",
+      "llm_faa3b13b",
+      "llm_8ce4ba5f"
+     ],
+     "status": "gated",
+     "performance_accept": false,
+     "risk_accept": false,
+     "disagreement": false,
+     "risk_valid": true,
+     "counts_for_rq2": false,
+     "risk_checks_failed": [
+      "stable_ok"
+     ],
+     "weighted_f1": [
+      0.19173418142811097,
+      0.09977276798546868
+     ],
+     "recall": [
+      0.36658354114713215,
+      0.6795511221945137
+     ],
+     "stable_flip_rate": 0.30112359550561796
+    },
+    {
+     "model": "RL",
+     "round": 2,
+     "branch": "shared",
+     "base": [
+      "v0"
+     ],
+     "cluster": "miss",
+     "size": 110,
+     "patches": [
+      "llm_e045a682",
+      "llm_906b3237"
+     ],
+     "status": "gated",
+     "performance_accept": false,
+     "risk_accept": false,
+     "disagreement": false,
+     "risk_valid": true,
+     "counts_for_rq2": false,
+     "risk_checks_failed": [
+      "stable_ok"
+     ],
+     "weighted_f1": [
+      0.19173418142811097,
+      0.10777589508821758
+     ],
+     "recall": [
+      0.36658354114713215,
+      0.6433915211970075
+     ],
+     "stable_flip_rate": 0.2614232209737828
+    },
+    {
+     "model": "RL",
+     "round": 3,
+     "branch": "shared",
+     "base": [
+      "v0"
+     ],
+     "cluster": null,
+     "size": 0,
+     "patches": [],
+     "status": "not proposed yet"
+    }
+   ],
+   "confirm_on_C": []
+  }
+ ]
+}

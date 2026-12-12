@@ -20,7 +20,8 @@
   "middleware": {
     "force_peer_rate": true,
     "force_clearance": true,
-    "hold_for_other_signal": true
+    "hold_for_other_signal": true,
+    "independent_reviewer": false
   },
   "applied": [
     "peer_rate",
