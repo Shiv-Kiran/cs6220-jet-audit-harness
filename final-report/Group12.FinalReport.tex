@@ -1,0 +1,1081 @@
+% CS 6220 Big Data Systems and Analytics, Fall 2026 -- Group 12 final report
+% Build: latexmk -pdf Group12.FinalReport.tex   (needs figs/ next to this file)
+\documentclass[10.5pt]{article}
+\usepackage[margin=2.1cm,top=2cm,bottom=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.95]{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,multirow,longtable,array}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,backgrounds}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[font=small,labelfont=bf,skip=4pt]{caption}
+\usepackage{enumitem}
+\setlist{itemsep=1pt,topsep=2pt,leftmargin=1.3em}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage[colorlinks=true,linkcolor=blue!40!black,urlcolor=blue!50!black,citecolor=blue!40!black]{hyperref}
+\usepackage{titlesec}
+\titlespacing*{\section}{0pt}{10pt}{4pt}
+\titlespacing*{\subsection}{0pt}{7pt}{3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+
+\definecolor{own}{HTML}{DCE8F7}
+\definecolor{oss}{HTML}{DFF1DF}
+\definecolor{ext}{HTML}{FBE7CC}
+\definecolor{lab}{HTML}{F9D9D8}
+\definecolor{base}{HTML}{8DA9C4}
+\definecolor{rl}{HTML}{2A78D6}
+\definecolor{revc}{HTML}{E8A33D}
+\definecolor{hold}{HTML}{C0392B}
+\definecolor{codebg}{HTML}{F6F7F9}
+
+\lstset{language=Python,basicstyle=\ttfamily\scriptsize,backgroundcolor=\color{codebg},frame=single,rulecolor=\color{black!15},
+  keywordstyle=\color{blue!60!black}\bfseries,commentstyle=\color{green!40!black}\itshape,stringstyle=\color{red!50!black},
+  showstringspaces=false,breaklines=true,columns=fullflexible,xleftmargin=2pt,xrightmargin=2pt,numbers=left,numberstyle=\tiny\color{black!40}}
+
+\tcbset{outbox/.style={enhanced,breakable,colback=white,colframe=black!25,boxrule=0.5pt,arc=2pt,
+  fonttitle=\small\bfseries,coltitle=black,colbacktitle=black!6,left=4pt,right=4pt,top=3pt,bottom=3pt}}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\ok}{\textcolor{green!50!black}{\textbf{accept}}}
+\newcommand{\good}{\textcolor{green!50!black}{\textbf{correct}}}
+\newcommand{\bad}{\textcolor{hold}{\textbf{wrong}}}
+\newcommand{\no}{\textcolor{hold}{\textbf{reject}}}
+
+\begin{document}
+
+\begin{center}
+{\LARGE\bfseries Risk-Aware Self-Evolving LLM Agents for Journal-Entry Testing}\\[5pt]
+{\large CS 6220 Big Data Systems and Analytics \,$\cdot$\, Fall 2026 \,$\cdot$\, Final Report}\\[4pt]
+{\normalsize \textbf{Group 12:} Hunain, Yuxuan, Shiv Kiran, Freya Wang}\\[2pt]
+{\small Code: \url{https://github.com/Shiv-Kiran/cs6220-jet-audit-harness} \,$\cdot$\, December 2026}
+\end{center}
+
+
+\begin{tcolorbox}[colback=black!3,colframe=black!20,boxrule=0.4pt,arc=2pt,left=6pt,right=6pt]
+\small\textbf{Summary.} Auditors run journal-entry tests (JETs) that flag about 24,000 entries per ledger, of which only 3.3\% are real anomalies. We built (i) a leak-closed benchmark of four independent synthetic ledgers (A--D, about 102k entries each) with a frozen JET candidate pool and natural-prevalence scoring; (ii) an LLM \emph{Investigator} that triages each flagged entry with read-only tools and an independent \emph{Reviewer}; and (iii) a failure-driven \emph{harness evolution loop}: an LLM Critic reads failures on ledger A and writes small typed patches (a tool, a procedure line, a middleware switch), which a \emph{performance gate} and a \emph{risk-aware gate} judge on ledger B. Model weights stay frozen inside the loop. Separately, we trained the RL Investigator with DAPO and the Muon optimizer on procedurally randomized ledgers; in its native single-turn setting it beats the \code{gpt-6.1-sol} agent on held-out ledger B (recall@56 0.377 vs 0.298). Transferred into the multi-turn harness, the RL model doubles precision and cuts review load roughly fourfold over the base model, though without a positive compounding effect from harness evolution: single-turn-to-multi-turn mismatch narrows its ranking lift and evolved timing patches degrade its precision. Our main findings: every patch that raised weighted F1 also broke 22--34\% of the cases the baseline reliably got right, so the risk gate rejected all of them while the performance gate accepted four of six (RQ2). Because no patch survived the risk gate, the risk branch ended at the static harness, and on ledger D the RL Investigator with the independent Reviewer reached the highest verdict precision (0.126 at the natural 3.3\% prevalence, 82 reviews per 1,000 candidates, versus 0.056 and 300 for base Qwen3 with the same Reviewer). The independent Reviewer did not help significantly (RQ1). RL helped the ``unusual user with cash'' anomaly types and made the agent more conservative on timing types (RQ3).
+\end{tcolorbox}
+
+\tableofcontents
+
+% ======================================================================
+\section{Introduction}
+\label{sec:intro}
+
+\textbf{Problem.} A JET rule (``top amounts'', ``large cash'', ``late entry'', ``weekend'', ``off-hours'') is transparent but noisy: in our ledgers it leaves about 23,500 legitimate entries per ledger for a human to clear. Recent LLM-agent work such as AuditCopilot~\cite{auditcopilot} shows that an agent can investigate a flag and explain a verdict, but its workflow is fixed. Co-Harness~\cite{coharness} proposes to treat the prompts, tools and procedures around an agent as an editable \emph{harness} and to evolve it from failures. In auditing this is risky: a patch can raise F1 simply by clearing more entries and missing real exceptions, so a self-modifying audit agent needs an audit-specific acceptance rule.
+
+\textbf{Research questions} (from our proposal):
+\begin{itemize}
+\item \textbf{RQ1.} Does failure-driven harness evolution improve JE triage over a carefully designed static Investigator/Reviewer system? (H1: higher precision and fewer reviews, with recall no worse.)
+\item \textbf{RQ2.} Does a risk-aware gate reject harmful harness changes that a performance-only gate would accept? (H2: yes, for some patches.)
+\item \textbf{RQ3} (exploratory). Which agents and harness components cause recurring failures, and which kinds of change help?
+\end{itemize}
+
+%\textbf{What changed since the demo presentation.} At the demo we showed the benchmark, the 40-case pilot, zero-shot baselines (\code{gpt-6.1-sol}, \code{gemini-3.8-flash}) and a hand-written patch table. Since then we (1) replaced the hand-written critic with an LLM Critic (\code{gpt-6.1-sol}, high effort) that reads only ledger A; (2) fixed the loop protocol (a patch is gated only on a run whose recorded patch list is exactly the accepted list plus the proposal; a stable set from three baseline runs; prevalence-weighted F1; per-claim traceability; a separate performance branch and risk branch; confirmation on ledger C); (3) built the independent Reviewer that the proposal's static system calls for; (4) moved the Investigator to Qwen3-30B-A3B and trained our single-turn RL model on 40 anonymized ledgers with DAPO, verifiable rewards and dev-only checkpoint selection across AdamW and Muon recipes (Sections~\ref{sec:anon_ex} and~\ref{sec:rl_setup}) before evaluating the selected checkpoint both in its native single-turn format and inside the multi-turn harness; and (5) ran the frozen systems once on the untouched test ledger D. Sections~\ref{sec:results} and~\ref{sec:summary} report these results.
+
+% Workshop Q&A: add the questions asked at the workshop and our answers here, e.g. as a short list.
+
+% ======================================================================
+\section{System architecture and functional components}
+\label{sec:arch}
+
+\subsection{Architecture: data flow and control flow}
+
+Figure~\ref{fig:arch} shows the working system. It has a \textbf{runtime} side that handles one flagged entry at a time and never sees labels, and an \textbf{offline} side that evolves the harness between batches. Solid arrows are data flow; dashed arrows are control flow (who triggers or decides what). Colours mark ownership: our own components (blue), open-source components used as is (green), and open-source components we extended (orange).
+
+\begin{figure}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\scriptsize,
+  box/.style={draw=black!55,rounded corners=2pt,align=center,inner sep=3pt,minimum height=1.05cm,text width=2.6cm},
+  d/.style={-{Stealth[length=4pt]},semithick},
+  c/.style={-{Stealth[length=4pt]},semithick,dashed,draw=hold},
+  lbl/.style={font=\tiny,fill=white,inner sep=1pt}]
+% data column
+\node[box,fill=ext] (gen) at (0,1.5) {DIB ledger generator (Zenodo notebook), seeds 42/1001/2002/3003};
+\node[box,fill=own] (prep) at (0,0) {\code{prepare\_dataset.py}\\re-key ids, strip labels, frozen JET rules};
+\node[box,fill=own] (rt) at (0,-1.6) {\code{runtime/L/ledger}\\raw columns only};
+\node[box,fill=own] (cs) at (0,-3.2) {\code{cases/L/}\\candidates + frozen sample};
+\node[box,fill=lab] (ho) at (0,-6.0) {\code{heldout/L/labels}\\scorer, gates, Critic (A only)};
+% runtime column
+\node[box,fill=own] (harn) at (4.6,0) {\textbf{Versioned harness}\\\code{base.json} + patches};
+\node[box,fill=own] (tools) at (4.6,-1.6) {Leak-closed read-only tools (5 base + 4 catalog), as-of date};
+\node[box,fill=own] (inv) at (4.6,-3.2) {\textbf{Investigator}\\\code{probe\_openai.py}\\tool loop $\to$ finding};
+\node[box,fill=own] (rev) at (4.6,-4.6) {\textbf{Reviewer}\\fresh conversation: agree / overturn};
+\node[box,fill=own] (trace) at (4.6,-6.0) {Trace store \code{runs/*.jsonl} + scorer};
+\node[box,fill=oss] (vllm) at (7.6,-3.9) {vLLM OpenAI API\\Qwen3-30B-A3B or our RL model};
+% offline column
+\node[box,fill=own] (critic) at (11.8,0) {\textbf{LLM Critic}\\\code{critic\_llm.py}\\A failures $\to$ $\le$3 patches};
+\node[box,fill=oss] (gpt) at (15.1,0) {OpenAI Responses API \code{gpt-6.1-sol}};
+\node[box,fill=own] (wl) at (11.8,-1.6) {\code{whitelist.py}\\typed ops, leak bans};
+\node[box,fill=own] (gates) at (11.8,-3.2) {\textbf{Two gates} (on B)\\performance vs risk-aware};
+\node[box,fill=own] (ana) at (15.1,-3.2) {Analysis: bootstrap CIs, 2$\times$2, per type};
+\node[box,fill=own] (loop) at (11.8,-4.9) {\textbf{Loop} \code{loop.py}\\2 branches, confirm on C, test on D};
+\node[box,fill=oss] (ice) at (15.1,-4.9) {Slurm on PACE ICE\\1$\times$H200 per run};
+% data flow
+\draw[d] (gen) -- (prep);
+\draw[d] (prep) -- (rt);
+\draw[d] (prep.west) -- ++(-0.45,0) |- (cs.west);
+\draw[d] (prep.west) -- ++(-0.45,0) |- (ho.west);
+\draw[d] (rt) -- node[lbl,above]{pandas query} (tools);
+\draw[d] (cs) -- node[lbl,above]{entry id} (inv);
+\draw[d] (tools) -- node[lbl,right]{evidence EV-$k$} (inv);
+\draw[d] (inv) -- node[lbl,right]{evidence + finding} (rev);
+\draw[d] (rev) -- (trace);
+\draw[d] (ho) -- node[lbl,above]{labels} (trace);
+\draw[d,<->] (inv.east) -- ++(0.35,0) |- ([yshift=4pt]vllm.west);
+\draw[d,<->] (rev.east) -- ++(0.35,0) |- ([yshift=-4pt]vllm.west);
+\draw[d] (trace.east) -- (9.7,-6.0) |- node[lbl,pos=0.75,above]{A failures} (critic.west);
+\draw[d] (9.7,-3.2) -- node[lbl,above,pos=0.55]{B runs} (gates.west);
+\draw[d] (critic) -- (gpt);
+\draw[d] (critic) -- node[lbl,right]{patch JSON} (wl);
+\draw[d] (wl) -- node[lbl,right]{candidate} (gates);
+\draw[d] (gates) -- (ana);
+% control flow
+\draw[c] (harn) -- node[lbl,right]{configures agent} (tools);
+\draw[c] (gates) -- node[lbl,right]{decision} (loop);
+\draw[c] (loop) -- node[lbl,below]{run} (ice);
+\draw[c] (loop.west) -- (9.2,-4.9) -- node[lbl,pos=0.5,left]{accept $\to$ new version} (9.2,1.55) -| (harn.north);
+\draw[c] (ice.south) -- (15.1,-6.65) -| node[lbl,pos=0.25,below]{start vLLM + Investigator run (ledger A, then B)} ([xshift=14pt]vllm.south);
+% simplified RL post-training branch: rollout -> reward -> update -> weight sync loop
+\node[box,fill=ext] (rldata) at (0,-8.65) {\textbf{Anonymized RL data}\\40 train (\code{R*}) + 4 dev (\code{V*})\\disjoint names, M7 $\neq$ 1200};
+\node[box,fill=oss,text width=2.2cm] (rlroll) at (3.85,-8.65) {\textbf{Miles Rollout}\\SGLang ($G{=}8$)\\dossier answers};
+\node[box,fill=own,text width=2.2cm] (rlrew) at (7.4,-8.65) {\textbf{Verifiable reward}\\Brier + traceability\\range filter};
+\node[box,fill=oss,text width=2.3cm] (rlupd) at (11.0,-8.65) {\textbf{DAPO + Muon}\\Megatron actor\\policy update};
+\draw[d] (gen.west) -- ++(-0.85,0) |- node[lbl,pos=0.25,left,rotate=90,anchor=south]{randomized seeds} (rldata.west);
+\draw[d] (rldata) -- node[lbl,above]{dossier EV-0} (rlroll);
+\draw[d] (rlroll) -- node[lbl,above]{answers} (rlrew);
+\draw[d] (rlrew) -- node[lbl,above]{kept groups} (rlupd);
+\draw[c] (rlupd.south) -- ++(0,-0.40) -| node[lbl,pos=0.25,below](ws){weight sync} (rlroll.south);
+\draw[d] (rlupd.north) -- (11.0,-7.35) -- node[lbl,pos=0.45,above]{RL weights} (7.10,-7.35) -- (7.10,-4.45);
+\begin{scope}[on background layer]
+\node[fill=black!3,draw=black!10,rounded corners,fit=(gen)(prep)(rt)(ho),inner sep=6pt,label={[font=\scriptsize\bfseries]above:Data layer}] {};
+\node[fill=blue!2,draw=black!10,rounded corners,fit=(harn)(tools)(inv)(rev)(trace)(vllm),inner sep=6pt,label={[font=\scriptsize\bfseries]above:Runtime (never sees labels)}] {};
+\node[fill=orange!3,draw=black!10,rounded corners,fit=(critic)(gpt)(wl)(gates)(loop)(ana)(ice),inner sep=6pt,label={[font=\scriptsize\bfseries]above:Offline harness evolution}] {};
+\node[fill=green!3,draw=black!10,rounded corners,fit=(rldata)(rlroll)(rlrew)(rlupd)(ws),inner sep=6pt,label={[font=\scriptsize\bfseries]below:Offline RL post-training}] {};
+
+\end{scope}
+\end{tikzpicture}}
+\\[4pt]
+{\scriptsize \fcolorbox{black!40}{own}{\rule{0pt}{4pt}\rule{6pt}{0pt}} our component \quad
+\fcolorbox{black!40}{oss}{\rule{0pt}{4pt}\rule{6pt}{0pt}} open source / external, used as is \quad
+\fcolorbox{black!40}{ext}{\rule{0pt}{4pt}\rule{6pt}{0pt}} open source, extended by us \quad
+\fcolorbox{black!40}{lab}{\rule{0pt}{4pt}\rule{6pt}{0pt}} held-out labels \quad
+solid = data flow \quad \textcolor{hold}{dashed = control flow}}
+\caption{System architecture. One round of evolution: run the current harness on ledger A $\to$ the Critic clusters A's failures and proposes typed patches $\to$ the whitelist validates them $\to$ the candidate harness runs on ledger B $\to$ both gates decide $\to$ the loop updates the risk branch and the performance branch, queues a ledger-C confirmation for a disagreement, and prints the command for the operator to submit the next ICE job. After the loop stops, every frozen harness runs once on ledger D. Bottom branch: anonymized ledgers pass single-turn dossiers into a Miles rollout $\to$ verifiable reward $\to$ DAPO + Muon update loop (with weight sync) to produce the RL model served by vLLM.}
+\label{fig:arch}
+\end{figure}
+
+\textbf{One case at runtime (data flow).} The runner reads an entry id from the frozen case list. The Investigator gets the case dossier (EV-0: the entry's lines, dates, user and the JET rules it hit) and the tools allowed by the current harness. Each tool call runs a pandas query over \code{runtime/L/ledger.parquet}, filtered to entries entered on or before the case's timestamp, and returns a JSON evidence item EV-$k$. The model ends with a structured finding: \code{verdict} $\in$ \{\code{audit\_exception}, \code{false\_alarm}\}, \code{risk\_type}, \code{confidence}, and claims that must quote values from a cited evidence id. If the harness switches the Reviewer on, a second call in a fresh conversation reads all evidence and the finding and agrees or overturns it. The record (finding, tool calls, evidence, review, latency, patch list) is appended to \code{runs/*.jsonl}. For JE-D-046918, J1 and J2 flagged Fred's cash payment. The amount check placed it in the top 1.25\% of cash-account lines (EV-5). The Investigator flagged it, the Reviewer agreed, and the offline scorer matched the saved finding to the M2 label.
+
+\textbf{One round offline (control flow).} \code{loop.py} keeps two lists of accepted patches, one per branch. For each branch it asks the Critic for a proposal on the branch's ledger-A run, checks whether the matching ledger-B run exists, and either gates it or prints the exact \code{sbatch} command that produces it. The gates' decision updates the branch; a disagreement queues a ledger-C rerun, which is reported but never changes a decision. The loop stops when the Critic abstains, after 5 rounds, or at the first missing run.
+
+\subsection{Main functional components}
+\label{sec:components}
+
+Table~\ref{tab:components} lists every component by ownership. All file paths are relative to \code{group-project/}.
+
+\begin{small}
+\begin{longtable}{>{\raggedright\arraybackslash}p{3.9cm} >{\raggedright\arraybackslash}p{1.4cm} >{\raggedright\arraybackslash}p{9.9cm}}
+\caption{Components of the system: (i) our own, (ii) open source with URL, (iii) our extensions.}\label{tab:components}\\
+\toprule
+\textbf{Component} & \textbf{Kind} & \textbf{What it does} \\ \midrule
+\endfirsthead
+\toprule \textbf{Component} & \textbf{Kind} & \textbf{What it does} \\ \midrule \endhead
+\multicolumn{3}{l}{\textbf{(i) Our own components}}\\
+Dataset preparation\newline \code{\footnotesize scripts/prepare\_dataset.py} & own & Builds ledgers A--D from generator output: renumbers entries to opaque \code{JE-<L>-NNNNNN} ids (generator ids encode the scenario), removes labels and the generator's precomputed flags, recomputes the six frozen JET rules, draws the frozen case sample (all anomalous candidates + 1,200 normals, seed 6220), writes stratum weights, checks balance and label isolation, and writes SHA-256 hashes to \code{data/manifest.json}. \\
+Leak-closed tool layer \code{agent/probe.py}, \code{harness/tools.py} & own & Five base tools (\code{user\_profile}, \code{account\_profile}, \code{user\_account\_frequency}, \code{amount\_percentile}, \code{related\_entries}) and four catalog tools a patch may add (\code{peer\_rate}, \code{conditional\_share}, \code{account\_rarity}, \code{linkage\_check}). All are as-of-date and never return another entry's user, which alone would give a 0.68-precision classifier (Section~\ref{sec:data}). \\
+Investigator \code{agent/probe\_openai.py} & own & Multi-turn tool-calling loop against any OpenAI-compatible endpoint, with a composed harness: prompt + procedure lines + tools + middleware (forced peer-rate check, clearance rule, hold rule). Resumable, 16 concurrent cases per GPU. \\
+Independent Reviewer (\code{reviewer} middleware) & own & The ``senior auditor'' of the static system: a new conversation that sees all evidence and the finding but not the Investigator's chat, and returns agree/overturn. It may overturn only with a different verdict and cited evidence. The Critic may not switch it on. \\
+Typed patch language \code{harness/whitelist.py}, \code{apply.py} & own & Three ops only: \code{add\_procedure}, \code{add\_tool} (from the catalog), \code{set\_middleware} (fixed switches). Each patch records \code{root\_cause}, \code{harness\_dim}, \code{target\_cluster} and \code{evidence}. Regexes reject user names, anomaly type ids, entry ids, ``linked user'' and other label leaks. \\
+LLM Critic \code{harness/critic\_llm.py} & own & Code clusters the failures of a ledger-A run (misses by anomaly group; timing false alarms); the LLM picks one cluster and writes 1--3 typed patches or abstains. Failed validation is sent back once. Proposals are cached by a hash of the A run, accepted/rejected lists and critic model, so both branches see the same proposal until they diverge. \\
+Two gates \code{harness/gates.py} & own & Performance gate: target cluster improves and prevalence-weighted F1 rises. Risk-aware gate: all of that, plus recall drop $\le$5 points, each anomaly type drop $\le$10 points (types with $<$10 cases: lose at most 1 catch), untraceable-claim rate rise $\le$2 points, and $\le$2\% of the stable set broken. \\
+Evolution loop \code{harness/loop.py} & own & A$\to$B$\to$C protocol, two branches, stable set from three baseline runs, noise floor, run-file bookkeeping and \code{sbatch} generation. \\
+Scoring and analysis \code{analysis/*.py}, \code{harness/report\_rq2.py} & own & Natural-prevalence precision and review burden; ranking metrics (AP, ROC-AUC, recall at 56 and 193 reviews per 1,000 candidates) with tie-splitting; paired bootstrap (2,000 resamples, seed 6220); the 2$\times$2 model$\times$harness analysis; per-type attribution (RQ3); the RQ2 decision table. \\
+Cluster jobs\newline \code{\footnotesize sft\_cluster/job\_ice\_run.sh} & own & One job = one harness on one ledger: caches the venv and model, starts vLLM on a free port, waits until it lists the model, runs the Investigator, refuses ledger D unless \code{FINAL=1}. \\
+RL-fine-tuned Investigator\newline \code{\footnotesize bds-2026-group12/}\newline\code{\footnotesize qwen3-30b-a3b-audit-triage-rl} & own (weights) & Our team's single-turn non-agentic DAPO fine-tune of Qwen3-30B-A3B for single-turn triage (Muon lr $3\times 10^{-5}$, update~50, trained on 40 randomized ledgers and selected on 4 dev ledgers; private Hugging Face repo; it answers with a JSON finding and \code{p\_exception}). Used as a second Investigator model. \\
+Randomized RL data pipeline & own & Generates 40 training (\code{R10010}--\code{R10400}) and 4 dev (\code{V20010}--\code{V20040}) anonymized ledgers with disjoint user names, shuffled anomaly owners, decoy off-hours users and renumbered shadow accounts, and exports single-turn dossiers for RL training and dev/held-out evaluation. \\
+Verifiable reward \& RL scorer & own & Deterministic judge-free reward (proper Brier score, $-0.25$ untraceable claim penalty, $-1.0$ schema penalty; 13 unit tests) and natural-prevalence checkpoint evaluator with 2,000-resample paired bootstrap against API agents. \\ \midrule
+\multicolumn{3}{l}{\textbf{(ii) Open-source and external components used}}\\*
+DIB General Ledger generator & dataset, CC BY 4.0 & Synthetic garden-tool trading company with labelled anomalies M1--M8~\cite{dib}. \url{https://doi.org/10.5281/zenodo.22014653} \\
+Qwen3-30B-A3B & model, Apache-2.0 & Base Investigator (MoE, 3B active). \url{https://huggingface.co/Qwen/Qwen3-30B-A3B} \\
+Qwen2.5-32B-Instruct-AWQ & model & Investigator in our first loop rounds. \url{https://huggingface.co/Qwen/Qwen2.5-32B-Instruct-AWQ} \\
+vLLM & serving & OpenAI-compatible server with Hermes tool-call parser. \url{https://github.com/vllm-project/vllm} \\
+pandas, NumPy, PyArrow & libraries & Tool queries, Parquet storage, metrics. \url{https://pandas.pydata.org}, \url{https://numpy.org}, \url{https://arrow.apache.org} \\
+DuckDB & library & Ad-hoc SQL over the Parquet ledgers during data validation. \url{https://duckdb.org} \\
+Hugging Face Hub & library & Model download and the RL model's system prompt. \url{https://github.com/huggingface/huggingface_hub} \\
+Miles + Megatron-LM + SGLang & RL stack & Open-source asynchronous RL post-training setup (Megatron-LM actor + SGLang rollout engines) used for single-turn DAPO training and checkpoint evaluation~\cite{dapo,sglang,megatron}. \\
+Muon optimizer & optimizer & Orthogonalized momentum optimizer applied to hidden-layer weight matrices alongside auxiliary AdamW~\cite{muon}. \\
+Slurm on PACE ICE & cluster & Batch jobs on one H200 (Qwen3) or L40S (Qwen2.5). \url{https://pace.gatech.edu} \\
+\code{gpt-6.1-sol}, \code{gemini-3.8-flash} & closed APIs & Critic model, and zero-shot baselines on ledger B. \\ \midrule
+\multicolumn{3}{l}{\textbf{(iii) Our extensions}}\\
+Generator $\to$ 4 i.i.d.\ ledgers & extension & Same notebook with only \code{SEED} changed (seeds spaced because it also uses \code{SEED+1}, \code{SEED+2}); reproduction of the Zenodo file checked cell by cell; J1 made version-independent by including ties at the cut. \\
+Co-Harness methodology~\cite{coharness} & extension & Kept: frozen weights, Critic reading failures, typed patches, versioned harness. Added: a \emph{risk-aware} gate alongside the performance gate, two evolving branches, a stable set measured over three runs, separate ledgers for failure discovery (A), decisions (B), confirmation (C) and test (D), and a leak whitelist on patch text. \\
+vLLM serving & extension & Job wrapper that ignores the model's generation config (\code{--generation-config vllm}), turns off Qwen3 thinking through the chat template, and resumes interrupted runs. \\
+Qwen3-30B-A3B $\to$ RL model & extension & Fine-tuned weights (row above), evaluated under exactly the same harness and cases as the base model. \\
+\bottomrule
+\end{longtable}
+\end{small}
+
+% ======================================================================
+\section{Infrastructure}
+\label{sec:infra}
+
+All model inference runs on Georgia Tech's PACE ICE cluster; everything else (data preparation, the Critic call, gating and analysis) runs on a laptop from files in the git repository. Table~\ref{tab:infra} lists the stack and Figure~\ref{fig:capice} walks through one real job.
+
+\begin{table}[H]
+\centering\small
+\caption{Infrastructure used for every experiment.}
+\label{tab:infra}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X@{}}
+\toprule
+Layer & What we use \\ \midrule
+Cluster and scheduler & PACE ICE, Slurm partition \code{ice-gpu}, QOS \code{coc-ice}; login node \code{login-ice.pace.gatech.edu} (GT VPN off campus). One job = one harness on one ledger. \\
+GPU per job & 1$\times$NVIDIA H200 for Qwen3-30B-A3B and our RL model (\code{--gres=gpu:h200:1}, context 16,384); 1$\times$L40S 48\,GB for Qwen2.5-32B-AWQ (context 8,192). The job refuses any other GPU type, because runs that are gated against each other must use the same hardware. 8 CPU cores, 64\,GB RAM. \\
+Software & Python 3.12.5 and CUDA 12.6.1 (\code{module load}), vLLM 0.34.0 (OpenAI-compatible server, Hermes tool-call parser), pandas, PyArrow, NumPy, Hugging Face Hub. Data generation uses a separate Python 3.9 / pandas 1.4.3 environment so the generator reproduces the published file exactly. \\
+Persistent cache & \code{\textasciitilde/scratch/audit-cache}: the virtual environment (built once under a file lock) and the Hugging Face model cache (about 19\,GB for Qwen2.5-AWQ, 61\,GB for Qwen3). Later jobs reuse it. \\
+Serving inside the job & vLLM starts on a free port (a shared node may already run another server), the job polls \code{/v1/models} until the model is listed, then the Investigator sends 16 cases at once. \\
+Throughput & Full ledger ($\approx$2,000 cases) at 16 concurrent cases: about 2\,h plus 10\,min server start-up; about 17 cases per minute. We submit with \code{-t 02:30:00}. \\
+Fault tolerance & Output is one JSON line per case; a rerun of the same command skips entry ids already in the file, so a job cut off by its time limit continues where it stopped. \\
+Guard rails & Ledger D runs only with \code{FINAL=1} and on all of D; each D run is appended to \code{runs/final\_D.log}. The RL model is private: one \code{hf auth login} on the login node. \\
+Off-cluster services & Critic: \code{gpt-6.1-sol} through the OpenAI Responses API (high effort), called by \code{harness/loop.py} on a laptop; proposals are cached on disk so rerunning the loop does not call the API again. \\
+RL training stack & Single 8$\times$NVIDIA A100 (80\,GB) node running an open-source asynchronous DAPO pipeline (Miles with a Megatron-LM actor on 4 training GPUs and two TP2 SGLang rollout engines on 4 rollout GPUs, staleness $\le$1, checkpoints saved every 25 updates for dev evaluation). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Example: one job end to end.} \code{harness/loop.py} prints the exact submit command for the run it needs. Figure~\ref{fig:capice} shows job 7329399, which ran the static harness \code{v0} with Qwen2.5-32B-AWQ on ledger A:
+\begin{enumerate}
+\item \textbf{Submit} from \code{group-project/} with the run's parameters as environment variables (\code{LEDGER}, \code{PATCHES}, \code{WORKERS}, \code{OUT}).
+\item \textbf{Prolog and checks:} Slurm assigns an L40S node; the job prints the GPU, refuses a wrong GPU type, loads the cached venv (vLLM 0.34.0).
+\item \textbf{Serve:} vLLM loads the 18.1\,GiB model in 37\,s and keeps 21.2\,GiB for the KV cache; with compilation and CUDA-graph capture the server is ready after 620\,s.
+\item \textbf{Run:} the Investigator writes one line per case. This run had been cut off earlier, so it skipped the cases already on disk and finished the last 132 in under 10 minutes (1,998 cases in total).
+\item \textbf{Score:} the job prints per-type recall and a leak check (flag rate on normals with and without a linked-user mismatch: 0.62 vs 0.57, so the agent is not using the leak), then \code{DONE}. Total wall time 22 minutes.
+\item \textbf{Bring back:} \code{scp} the JSONL into \code{runs/}, commit it, and rerun \code{loop.py}, which now gates the new run or asks for the next one.
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figs/cap_ice.png}
+\caption{Job 7329399 on PACE ICE. The job log and vLLM lines are verbatim (prolog, epilog and the per-case lines abridged); the submit command is the one \code{loop.py} prints for this run.}
+\label{fig:capice}
+\end{figure}
+
+% ======================================================================
+\section{Datasets}
+\label{sec:data}
+
+\subsection{Source, splits and size}
+
+All data come from the DIB General Ledger generator~\cite{dib}: a garden-tool trading company over fiscal years 2023--2024, double-entry bookkeeping, six users (Alice, Bob, Charlie, David, Fred, Max), and 850 injected anomalies in eight markings. We generated four independent ledgers. Each has a role that never changes (Table~\ref{tab:ledgers}).
+
+\begin{table}[H]
+\centering\small
+\caption{The four ledgers. ``Candidates'' are entries hit by at least one JET rule; ``sample'' is the frozen experiment case list.}
+\label{tab:ledgers}
+\footnotesize\begin{tabular}{@{}llrrrrr>{\raggedright\arraybackslash}p{4.3cm}@{}}
+\toprule
+Ledger & Seed & Entries & Lines & Candidates & Cand.\ anomalies & Sample & Role \\ \midrule
+A & 42 & 102,429 & 256,232 & 24,329 & 798 (3.28\%) & 1,998 & failure discovery; Critic may read labels \\
+B & 1001 & 102,437 & 256,248 & 24,157 & 802 (3.32\%) & 2,002 & validation: both gates decide here \\
+C & 2002 & 102,413 & 256,200 & 24,184 & 800 (3.31\%) & 2,000 & confirms gate disagreements; never decides \\
+D & 3003 & 102,413 & 256,200 & 24,454 & 803 (3.28\%) & 2,003 & final harness test, once per frozen configuration \\ \midrule
+Total & & 409,692 & 1,024,880 & 97,124 & 3,203 & 8,003 & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On disk the processed data is about 9.4\,MB of Parquet for the runtime ledgers and 3.2\,MB for labels; the raw generator CSVs are about 31\,MB per ledger (124\,MB in total). Each case run produces about 5.5\,KB of trace (one full ledger run is 10--15\,MB of JSONL); the repository keeps 34 full-ledger runs, about 0.43\,GB of traces. For single-turn RL training, we generated 40 anonymized training ledgers and 4 anonymized dev ledgers, exporting 12,000 shuffled training dossiers at 30\% anomaly prevalence and 2,000 dev dossiers weighted to natural prevalence.
+
+\textbf{The eight anomaly types} (counts inside the candidates of ledger D): M1 high amount paid in cash by an unusual user, 120; M2 high cash disbursement by an unusual user, 60; M3 entry delayed 10--29 days, 120; M4 delayed more than 29 days, 120; M5 posted out of hours, 100; M6 posted on a weekend, 250; M7 shadow bank account 1200, 24; M8 cross-linked clearing, 9. M1--M6 are created by \emph{reassigning an ordinary entry to an unusual user}, so the entry itself looks routine and the evidence only appears when the user is compared with peers.
+
+\textbf{Label leaks we closed.} A payment keeps its invoice's user, but the anomaly injection rewrites only one side, so ``the linked entry has a different user'' flags about 1,050 candidates at 68\% precision and 89\% recall. No tool ever shows another entry's user, and the patch whitelist bans the phrase.
+
+\textbf{Anonymization in model training.} In the stock generator, anomalies M1--M6 are assigned to fixed employees (Max, Fred or David) and M7 always uses bank account \code{1200}, so nearly all ledger-B cases repeat ledger-A user-account templates. For RL training and development we therefore randomize each seed: adding extra users and renaming all employees from a disjoint name pool, shuffling anomaly owners, rescaling injection counts, adding clean evening-decoy posters, and renumbering the shadow bank account away from the stock number. Stock ledgers A--D remain strictly unseen during RL weight updates (Section~\ref{sec:anon_ex}).
+
+\subsection{Data structure}
+
+\begin{table}[H]
+\centering\small
+\caption{Files per ledger \code{L} and who may read them.}
+\label{tab:schema}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X l@{}}
+\toprule
+File & Columns & Reader \\ \midrule
+\code{runtime/L/ledger.parquet} (one row per posting line) & \code{entry\_id, line\_no, document\_date, posting\_date, entered\_date, gl\_account, gl\_account\_name, amount} (DECIMAL 12,2)\code{, cd\_flag, user, tax\_rate, ref\_entry\_id, text} & agent tools only \\
+\code{cases/L/candidates.parquet} & \code{entry\_id, jet\_rules} (list of J1--J4 rule names) & runner \\
+\code{cases/L/sample\_main.parquet} & \code{entry\_id, case\_order} & runner \\
+\code{heldout/L/labels.parquet} (one row per entry) & \code{entry\_id, source\_posting\_id, fiscal\_year, label, marking, marking\_name, is\_jet\_candidate, in\_sample\_main, linked\_user\_mismatch, generator\_*} flags & scorer, gates, Critic (A only) \\
+\code{heldout/L/sample\_design.parquet} & stratum and weight per case (normal weight $\approx$19.5) & scorer \\
+\code{runs/*.jsonl} (one line per case) & \code{entry\_id, finding} \{verdict, risk\_type, confidence, claims[], reasoning\}\code{, tool\_calls, evidence} \{EV-0\dots\}\code{, review, clearance, latency\_s, harness, patches, model} & scorer, Critic \\
+Anonymized RL dossiers (40 train \code{R*} + 4 dev \code{V*}, plus eval B/D) & Same \code{runtime/}, \code{cases/} and \code{heldout/} Parquet schema as A--D, exported per case as \code{\{case\_id, prompt, label, [weight]\}}: compact as-of-date JSON dossier \code{EV-0} (user-stripped related entries) ending with \code{/no\_think}, paired with \code{\{y, marking, evidence\}}. & RL trainer, eval scorer \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The frozen JET rules are: J1 top 1,000 entries per fiscal year by largest line amount (ties included); J2 a cash-account (1000) line above 1,500; J3 entered 10--29 days, or more than 29 days, after the document date; J4 entered before 08:00 or after 17:59, or on a weekend.
+
+\subsection{Five examples of training data (ledger A)}
+
+``Training'' in our harness-evolution system means the data the evolution step may learn from: the Critic reads ledger-A failures together with their labels. Each example below is one JET case: the entry's lines plus its label, which only the Critic and scorer see.
+
+\begin{table}[H]
+\centering\scriptsize
+\caption{Training examples from ledger A (first case of each shown type in \code{case\_order}).}
+\label{tab:trainex}
+\begin{tabularx}{\textwidth}{@{}l l l l >{\raggedright\arraybackslash}X l@{}}
+\toprule
+Entry & Entered (doc.\ date) & User & JET rules & Lines (account, amount, D/C) & Label \\ \midrule
+JE-A-067452 & 2024-05-21 08:16 (05-13) & Max & J1, J2 & 3400 COGS 3,848.08 D; 1576 input tax 731.14 D; 1000 Cash-in-hand 4,579.22 C & 1 (M1) \\
+JE-A-096569 & 2024-11-02 16:20 Sat (10-24) & Fred & J4 weekend & 1600 Trade payables 1,968.47 D; 1100 Bank 1,968.47 C; ref JE-A-096196 & 1 (M6) \\
+JE-A-012882 & 2023-04-30 12:20 Sun (04-26) & David & J4 weekend & 1600 Trade payables 321.78 D; \textbf{1200 Bank} 321.78 C; ref JE-A-012569 & 1 (M7) \\
+JE-A-002543 & 2023-01-28 14:37 Sat (01-25) & Max & J4 weekend & 1600 Trade payables 382.11 D; 1100 Bank 382.11 C; ref JE-A-002351 & 0 (normal) \\
+JE-A-097692 & 2024-11-13 10:37 (09-20) & David & J1, J3 $>$29 d & 3400 COGS 3,655.68 D; 1576 input tax 694.58 D; 1600 Trade payables 4,350.26 C & 1 (M4) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Five examples of test queries (ledger D)}
+
+A test query is one flagged entry id from ledger D. The agent receives only the id and its dossier (EV-0); everything else it must fetch with tools. The label column is shown for the reader and is never sent to the agent.
+
+\begin{table}[H]
+\centering\scriptsize
+\caption{Test queries from ledger D.}
+\label{tab:testex}
+\begin{tabularx}{\textwidth}{@{}l l l l >{\raggedright\arraybackslash}X l@{}}
+\toprule
+Query entry & Entered (doc.\ date) & User & JET rules & Lines (account, amount, D/C) & Hidden label \\ \midrule
+JE-D-046918 & 2023-11-20 12:42 (11-15) & Fred & J1, J2 & 1600 Trade payables 3,112.09 D; 1000 Cash-in-hand 3,112.09 C; ref JE-D-046321 & 1 (M2) \\
+JE-D-051445 & 2024-01-08 07:06 (01-01) & Max & J4 off-hours & 1400 Receivables 170.86 D; 8400 Revenue 143.58 C; 1776 VAT 27.28 C & 1 (M5) \\
+JE-D-065819 & 2024-05-05 16:34 Sun (05-03) & Alice & J4 weekend & 1100 Bank 131.26 D; 1400 Receivables 131.26 C; ref JE-D-101528 (later entry) & 1 (M8) \\
+JE-D-062100 & 2024-04-13 11:12 Sat (04-08) & Max & J4 weekend & 1600 Trade payables 298.58 D; 1100 Bank 298.58 C; ref JE-D-061602 & 0 (normal) \\
+JE-D-018452 & 2023-06-02 12:55 (05-23) & Fred & J3 10--29 d & 1100 Bank 12.20 D; 1400 Receivables 12.20 C; ref JE-D-017295 & 1 (M3) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Examples of anonymized training data}
+\label{sec:anon_ex}
+
+Table~\ref{tab:anonex} shows five RL training examples drawn from anonymized ledger \code{R10010} (entry prefix \code{JE-S}). Compared with ledger A (Table~\ref{tab:trainex}), all employee names come from a disjoint pool, anomaly owners are reshuffled per seed, M7's shadow bank account is renumbered away from \code{1200} (to \code{1120} in this seed), and clean decoy users post legitimate evening entries (e.g., Matthew at 21:04). Every anonymized ledger passes balance, reference-resolution and J2--J4 parity checks with zero occurrences of Alice--Max or account \code{1200}.
+
+\begin{table}[H]
+\centering\scriptsize
+\caption{Examples of anonymized RL training entries from ledger \code{R10010}.}
+\label{tab:anonex}
+\begin{tabularx}{\textwidth}{@{}l l l l >{\raggedright\arraybackslash}X l@{}}
+\toprule
+Entry & Entered (doc.\ date) & User (old $\to$ new) & JET rules & Lines (account, amount, D/C) & Label \\ \midrule
+JE-S-002222 & 2023-01-26 08:11 (01-19) & David $\to$ Andrea & J1, J2 & 1600 Trade payables 4,001.26 D; 1000 Cash-in-hand 4,001.26 C; ref JE-S-001801 & 1 (M1) \\
+JE-S-000355 & 2023-01-07 11:55 Sat (01-07) & Alice $\to$ Amber & J4 weekend & 1600 Trade payables 2,222.92 D; 1100 Bank 2,222.92 C; ref JE-S-000061 & 1 (M6) \\
+JE-S-008087 & 2023-03-25 12:49 Sat (03-21) & Extra1 $\to$ Anita & J4 weekend & 1600 Trade payables 362.36 D; \textbf{1120 Bank} 362.36 C; ref JE-S-007678 & 1 (M7) \\
+JE-S-000041 & 2023-01-02 21:04 (01-02) & Extra3 $\to$ Matthew & J4 off-hours & 3400 COGS 1,298.00 D; 1576 input tax 246.62 D; 1600 Trade payables 1,544.62 C & 0 (normal, decoy) \\
+JE-S-004242 & 2023-02-15 10:37 (01-12) & Fred $\to$ Jake & J3 $>$29 d & 3400 COGS 883.30 D; 1576 input tax 167.83 D; 1600 Trade payables 1,051.13 C & 1 (M4) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ======================================================================
+\section{RL model training and experimental setup}
+\label{sec:rl_setup}
+
+\subsection{Training dynamics}
+\label{sec:rl_dyn}
+
+\textbf{RL pipeline overview.} We fine-tune \code{Qwen3-30B-A3B} in the single-turn dossier setting on the 40 anonymized training ledgers using asynchronous DAPO~\cite{dapo} (Figure~\ref{fig:rl_pipeline}). Training runs on an open-source Miles setup (4 Megatron-LM actor GPUs + 4 SGLang rollout GPUs, staleness $\le 1$, checkpoints saved every 25 updates): each update consumes 64 kept prompt groups $\times$ $G=8$ rollouts (512 samples) with group-normalized advantages, token-level policy gradient loss, decoupled clip bounds $(\varepsilon_{\text{low}}=0.20, \varepsilon_{\text{high}}=0.28)$, zero KL penalty ($\beta_{\text{KL}}=0$), and dynamic sampling that discards groups whose 8 rewards span at most $0.05$. A 128-case base-model check confirmed that no-thinking rollouts at $T=1.0$ (max 512 tokens) yield 0.0\% flat groups and 72\% within-group variance at 245 mean tokens (vs 1,130 tokens and worse ROC with thinking), so all runs use no-thinking $T=1.0$.
+
+\begin{figure}[H]
+\centering
+{\color{black}%
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\scriptsize,
+  box/.style={draw=black!55,rounded corners=2pt,align=center,inner sep=3.5pt,minimum height=1.1cm,text width=2.75cm},
+  d/.style={-{Stealth[length=4pt]},semithick},
+  c/.style={-{Stealth[length=4pt]},semithick,dashed,draw=hold},
+  lbl/.style={font=\tiny,fill=white,inner sep=1pt}]
+% Left: Anonymized Data
+\node[box,fill=ext] (rgen) at (0,0) {\textbf{Anonymized generator}\\40 train (\code{R*}) + 4 dev (\code{V*})\\disjoint names, M7 $\neq$ 1200};
+\node[box,fill=own] (exp) at (0,-1.95) {\textbf{Dossier export}\\EV-0 JSON + \code{/no\_think}\\12k train (30\% anom.)};
+% Middle: Async DAPO loop
+\node[box,fill=oss] (roll) at (4.3,0) {\textbf{Rollout (SGLang)}\\4 GPUs (2$\times$TP2)\\$G{=}8$, $T{=}1.0$, $\le$512 tok};
+\node[box,fill=own] (rew) at (8.6,0) {\textbf{Verifiable reward}\\Brier $1-(p-y)^2$\\$-0.25$ untrace., $-1$ fmt};
+\node[box,fill=own] (filt) at (8.6,-1.95) {\textbf{Dynamic sampling}\\drop flat groups\\(reward range $\le 0.05$)};
+\node[box,fill=oss] (train) at (4.3,-1.95) {\textbf{DAPO actor (Megatron)}\\4 GPUs, clip $(0.20,0.28)$\\Muon / AdamW, $\beta_{\text{KL}}{=}0$};
+% Right: Selection & blind test
+\node[box,fill=own] (dev) at (12.6,0) {\textbf{Dev selection (\code{eval\_dev})}\\ckpts every 25 updates\\AP, recall@56 ($K{=}4$)};
+\node[box,fill=lab] (bd) at (12.6,-1.95) {\textbf{Held-out test (B, D)}\\paired bootstrap vs\\GPT / Gemini / Base};
+% Data flow arrows (zero crossings)
+\draw[d] (rgen) -- (exp);
+\draw[d] (exp.east) -- ++(0.65,0) |- node[lbl,pos=0.75,above]{prompts} (roll.west);
+\draw[d] (roll) -- node[lbl,above]{8 answers} (rew);
+\draw[d] (rew) -- node[lbl,right]{scores} (filt);
+\draw[d] (filt) -- node[lbl,above]{64 kept groups} (train);
+\draw[d] ([xshift=-12pt]train.south) -- ++(0,-0.88) -- node[lbl,pos=0.5,below]{ckpt (every 25 updates)} (10.65,-3.38) |- (dev.west);
+\draw[d] (dev) -- node[lbl,right]{selected best} (bd);
+% Control flow arrows
+\draw[c] (train) -- node[lbl,left]{weight sync ($\le$1 stale)} (roll);
+\draw[c] (filt.south) -- ++(0,-0.38) -| node[lbl,pos=0.25,below]{yield collapse $\to$ stop run} ([xshift=16pt]train.south);
+\begin{scope}[on background layer]
+\node[fill=black!3,draw=black!10,rounded corners,fit=(rgen)(exp),inner sep=5pt,label={[font=\scriptsize\bfseries]above:Anonymized data}] {};
+\node[fill=blue!2,draw=black!10,rounded corners,fit=(roll)(rew)(filt)(train),inner sep=5pt,label={[font=\scriptsize\bfseries]above:Asynchronous DAPO (Miles, 8$\times$A100)}] {};
+\node[fill=orange!3,draw=black!10,rounded corners,fit=(dev)(bd),inner sep=5pt,label={[font=\scriptsize\bfseries]above:Recipe selection \& test}] {};
+\end{scope}
+\end{tikzpicture}}
+\\[4pt]
+{\scriptsize \fcolorbox{black!40}{own}{\rule{0pt}{4pt}\rule{6pt}{0pt}} our component \enspace
+\fcolorbox{black!40}{oss}{\rule{0pt}{4pt}\rule{6pt}{0pt}} open-source RL stack (Miles/Megatron-LM/SGLang) \enspace
+\fcolorbox{black!40}{ext}{\rule{0pt}{4pt}\rule{6pt}{0pt}} extended generator \enspace
+\fcolorbox{black!40}{lab}{\rule{0pt}{4pt}\rule{6pt}{0pt}} held-out test \enspace
+solid = data \enspace \textcolor{hold}{dashed = control}}}
+\caption{Single-turn non-agentic RL pipeline: anonymized training ledgers feed an asynchronous DAPO loop with a verifiable Brier + traceability reward; checkpoints saved every 25 updates are selected strictly on \code{eval\_dev} across recipes before one-shot held-out evaluation on ledgers B and D.}
+\label{fig:rl_pipeline}
+\end{figure}
+
+\textbf{Reward design.} Each rollout must emit one JSON object (\code{p\_exception} $\in [0,1]$, \code{verdict}, \code{risk\_type}, 1--5 \code{claims} quoting \code{EV-0}, and \code{reasoning}) with no LLM judge. The deterministic reward combines a strictly proper Brier score~\cite{brier} with verbatim claim traceability and schema validation (verified by 13 unit tests):
+\[
+R(\hat{y}, y) \;=\;
+\begin{cases}
+-1.0, & \text{if JSON parsing or schema fails}, \\
+1 - (p_{\text{exc}} - y)^2 - 0.25\,\mathbf{1}[\text{any claim untraceable in EV-0}], & \text{otherwise}.
+\end{cases}
+\]
+Maximizing $\mathbb{E}[1-(p_{\text{exc}}-y)^2]$ trains $p_{\text{exc}}$ as a calibrated ranking probability; numeric claims match \code{EV-0} within $0.006$ and text claims match as case-/whitespace-insensitive substrings. At the 30\% training anomaly share, always answering the prior $p=0.30$ scores $1-0.3\times 0.7=0.790$ (the \emph{constant baseline}), so early reward gains below $0.790$ reflect calibration and format cleanup rather than ranking skill.
+
+\textbf{Checkpoint generation and selection.} To find the strongest RL policy without tuning on held-out ledgers, we ran several training runs using two widely used optimizers---AdamW~\cite{adamw} and Muon~\cite{muon}---across different hyperparameter settings on identical data order, prompts and reward (weight decay 0.1, gradient clipping 1.0): standard \textbf{AdamW} ($\text{lr}=1\times 10^{-6}$, $\beta=(0.9,0.98)$), \textbf{slow Muon} ($\text{lr}=1\times 10^{-5}$ on hidden 2D weight matrices via 5 Newton--Schulz steps, with auxiliary AdamW at $1\times 10^{-6}$ on embeddings/head/norms), and \textbf{fast Muon} ($\text{lr}=3\times 10^{-5}$ with the same auxiliary AdamW). Checkpoints saved every 25 updates are scored strictly on \code{eval\_dev} (2,000 cases $\times$ 4 samples at $T=1.0$, case score = mean $p_{\text{exc}}$, natural-prevalence weighted). Because the over-flagging base policy starts at 0.583 reward, we select by dev \textbf{AP and recall@56} (requiring $>99\%$ parse validity and $<1\%$ untraceable claims) rather than reward alone. Every run eventually reaches DAPO equal-group starvation once probabilities discretize onto a 0.1 grid ($p=0.1$ vs $0.2$ on a normal entry spans $0.03 < 0.05$, dropping $>90\%$ of groups): AdamW starves at update~69, slow Muon at~141, and fast Muon at~53. Table~\ref{tab:rl_dev} summarizes the best pre-starvation checkpoint per recipe; \textbf{fast Muon ($3\times 10^{-5}$, update~50)} wins on every dev metric and converges $\sim$3$\times$ faster than slow Muon (Figure~\ref{fig:rl_curves}).
+
+\begin{table}[H]
+\centering\small
+\caption{Best pre-starvation checkpoint per recipe on \code{eval\_dev} (2,000 cases $\times$ 4 samples, natural-prevalence weighted). Bold marks the selected checkpoint.}
+\label{tab:rl_dev}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+Recipe / checkpoint & Update & Reward & ROC & AP & recall@56 & recall@193 & Parse OK & Untrace. \\ \midrule
+Base \code{Qwen3-30B-A3B} & 0 & 0.583 & 0.637 & 0.060 & 0.142 & 0.350 & 97.0\% & 34.9\% \\
+Best AdamW ($1\times 10^{-6}$) & 50 & 0.810 & 0.743 & 0.117 & 0.225 & 0.477 & 100.0\% & 0.05\% \\
+Best slow Muon ($1\times 10^{-5}$) & 125 & 0.812 & 0.743 & 0.151 & 0.292 & 0.493 & 100.0\% & 0.06\% \\
+\textbf{Best fast Muon ($3\times 10^{-5}$, selected)} & \textbf{50} & \textbf{0.822} & \textbf{0.750} & \textbf{0.175} & \textbf{0.323} & \textbf{0.495} & \textbf{100.0\%} & \textbf{0.04\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+{\color{black}%
+\begin{minipage}[t]{0.46\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\textwidth, height=4.6cm, xmin=0, xmax=132, ymin=0.045, ymax=0.195,
+  scaled y ticks=false, ytick={0.05,0.10,0.15,0.20},
+  yticklabel style={/pgf/number format/fixed,/pgf/number format/precision=2},
+  xlabel={DAPO update}, ylabel={eval\_dev AP}, ymajorgrids, grid style={black!10},
+  legend style={at={(0.98,0.04)},anchor=south east,font=\tiny,draw=black!20,fill=white},
+  tick label style={font=\scriptsize}, label style={font=\scriptsize},
+  title style={font=\scriptsize\bfseries}, title={(a) Recipe comparison on \code{eval\_dev}}]
+\addplot[color=base!90!black, thick, mark=square*, mark size=1.8pt, dashed] coordinates {(0,0.060) (25,0.080) (50,0.117)};
+\addplot[color=revc!90!black, thick, mark=triangle*, mark size=2pt] coordinates {(0,0.060) (25,0.064) (50,0.061) (75,0.100) (100,0.120) (125,0.151)};
+\addplot[color=rl, very thick, mark=*, mark size=2pt] coordinates {(0,0.060) (25,0.102) (50,0.175)};
+\node[font=\tiny\bfseries, text=rl, anchor=west] at (axis cs:52,0.177) {selected v50 (0.175)};
+\legend{AdamW 1e-6, Slow Muon 1e-5, Fast Muon 3e-5}
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.47\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=\textwidth, height=4.6cm, xmin=0, xmax=9.6, ymin=0.56, ymax=0.92,
+  axis y line*=left, xlabel={Generated groups (thousands, 8 samples each)}, ylabel={Mean reward},
+  ymajorgrids, grid style={black!10},
+  tick label style={font=\scriptsize}, label style={font=\scriptsize},
+  title style={font=\scriptsize\bfseries}, title={(b) Fast Muon reward vs kept-group yield}]
+\addplot[color=rl, thick] coordinates {
+  (0.32,0.604) (0.64,0.672) (0.96,0.747) (1.28,0.750) (1.60,0.782) (1.92,0.784)
+  (2.24,0.809) (2.56,0.805) (2.88,0.780) (3.20,0.796) (3.52,0.794) (3.84,0.802)
+  (4.16,0.802) (4.48,0.774) (4.80,0.814) (5.12,0.808) (5.44,0.814) (5.76,0.815)
+  (6.08,0.785) (6.40,0.823) (6.72,0.865) (7.04,0.860) (7.36,0.836) (7.68,0.863)
+  (8.00,0.846) (8.32,0.853) (8.64,0.849) (8.96,0.822) (9.28,0.863)
+}; \label{plt:rew}
+\addplot[color=revc!90!black, thick, dashed] coordinates {
+  (0.32,0.803) (0.96,0.793) (1.92,0.801) (2.88,0.786) (3.84,0.801)
+  (4.80,0.783) (5.76,0.790) (6.72,0.793) (7.68,0.820) (8.64,0.775) (9.28,0.811)
+}; \label{plt:const}
+\end{axis}
+\begin{axis}[width=\textwidth, height=4.6cm, xmin=0, xmax=9.6, ymin=0, ymax=105,
+  axis y line*=right, axis x line=none, ylabel={Kept groups (\%)},
+  ylabel style={font=\scriptsize, color=hold}, tick label style={font=\scriptsize, color=hold}]
+\addplot[color=hold, thick, densely dotted] coordinates {
+  (0.32,99.7) (0.64,96.9) (0.96,89.7) (1.28,73.4) (1.60,70.9) (1.92,47.5)
+  (2.24,40.3) (2.56,39.7) (2.88,47.2) (3.20,43.8) (3.52,41.6) (3.84,38.4)
+  (4.16,35.9) (4.48,46.2) (4.80,47.8) (5.12,39.1) (5.44,33.1) (5.76,32.5)
+  (6.08,36.2) (6.40,33.4) (6.72,25.6) (7.04,24.4) (7.36,22.8) (7.68,21.6)
+  (8.00,16.6) (8.32,13.8) (8.64,10.0) (8.96,12.5) (9.28,7.5)
+}; \label{plt:kept}
+\node[draw=black!20, fill=white, font=\tiny, anchor=south west, align=left, inner sep=2pt] at (axis cs:0.25,4) {%
+  \ref{plt:rew} Rollout reward\\
+  \ref{plt:const} Constant baseline\\
+  \ref{plt:kept} Kept groups (\%)};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}}
+\caption{DAPO training dynamics and checkpoint selection. (a) Dev-set AP across the three optimizer recipes: fast Muon ($3\times 10^{-5}$) dominates at every matched update and peaks at update~50. (b) Five-window moving averages for fast Muon: reward first catches up to the constant baseline ($\approx$0.79, calibration), then lifts cleanly above it while kept-group yield falls from 99.7\% to 7.5\% (equal-group starvation at update~53).}
+\label{fig:rl_curves}
+\end{figure}
+
+\textbf{Final checkpoint.} Evaluating the three dev-selected checkpoints once on held-out ledgers B and D (Table~\ref{tab:rl_heldout}) confirms that the dev ordering (fast Muon $>$ slow Muon $>$ AdamW $\gg$ base) transfers monotonically out of sample. On ledger B, \textbf{fast Muon ($3\times 10^{-5}$, update~50)} significantly beats the multi-turn \code{gpt-6.1-sol} agent on recall@56 (\textbf{+0.086} [+0.030, +0.143]) and recall@193 (\textbf{+0.079} [+0.015, +0.139]), and beats \code{gemini-3.8-flash} on every metric (recall@56 \textbf{+0.234} [+0.174, +0.292], AP \textbf{+0.156} [+0.096, +0.236]); on ledger D its point estimates exceed those of \code{gpt-6.1-sol}, although the intervals for recall@56 and AP include zero, whereas AdamW trails GPT significantly. Per anomaly type on B (Figure~\ref{fig:rl_marking}), single-turn RL catches 100\% of M1, M2 and M7 and 0.25 of M6 (vs 0.02 for GPT), while \code{gpt-6.1-sol} leads on timing types M4/M5 and cross-links M8. \textbf{We adopt this selected fast Muon update-50 checkpoint (\code{qwen3-30b-a3b-audit-triage-rl}) as our RL Investigator in all following downstream experiments (Section~\ref{sec:results}).}
+
+\begin{table}[H]
+\centering\scriptsize
+\caption{Single-turn held-out verification of the dev-selected checkpoints on ledgers B (2,002 cases) and D (2,003 cases), paired against the multi-turn API agents (95\% bootstrap CI, 2,000 resamples; bold excludes 0).}
+\label{tab:rl_heldout}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Ledger & Model & ROC & AP & recall@56 & recall@193 & $\Delta$ recall@56 vs GPT & $\Delta$ AP vs GPT \\ \midrule
+B & \textbf{Fast Muon $3\times 10^{-5}$ v50 (selected)} & \textbf{0.797} & \textbf{0.226} & \textbf{0.377} & 0.572 & \textbf{+0.086} [+0.030, +0.143] & +0.069 [$-$0.018, +0.161] \\
+B & Slow Muon $1\times 10^{-5}$ v125 & 0.787 & 0.194 & 0.325 & \textbf{0.592} & +0.030 [$-$0.021, +0.081] & +0.036 [$-$0.048, +0.122] \\
+B & AdamW $1\times 10^{-6}$ v50 & 0.790 & 0.179 & 0.269 & 0.555 & $-$0.026 [$-$0.080, +0.030] & +0.012 [$-$0.057, +0.067] \\
+B & \code{gpt-6.1-sol} multi-turn agent & 0.766 & 0.167 & 0.298 & 0.485 & -- & -- \\
+B & \code{gemini-3.8-flash} multi-turn agent & 0.728 & 0.082 & 0.153 & 0.475 & -- & -- \\
+B & Base \code{Qwen3-30B-A3B} (single-turn $p$) & 0.669 & 0.064 & 0.157 & 0.380 & \textbf{$-$0.146} [$-$0.200, $-$0.096] & \textbf{$-$0.105} [$-$0.172, $-$0.061] \\ \midrule
+D & \textbf{Fast Muon $3\times 10^{-5}$ v50 (selected)} & \textbf{0.783} & \textbf{0.243} & \textbf{0.326} & 0.528 & +0.033 [$-$0.016, +0.084] & +0.047 [$-$0.035, +0.129] \\
+D & Slow Muon $1\times 10^{-5}$ v125 & 0.774 & 0.170 & 0.289 & \textbf{0.547} & $-$0.010 [$-$0.061, +0.041] & $-$0.025 [$-$0.088, +0.034] \\
+D & AdamW $1\times 10^{-6}$ v50 & 0.774 & 0.122 & 0.230 & 0.501 & \textbf{$-$0.067} [$-$0.121, $-$0.007] & \textbf{$-$0.071} [$-$0.131, $-$0.013] \\
+D & \code{gpt-6.1-sol} multi-turn agent & 0.761 & 0.186 & 0.299 & 0.489 & -- & -- \\
+D & Base \code{Qwen3-30B-A3B} (single-turn $p$) & 0.636 & 0.062 & 0.136 & 0.356 & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+{\color{black}%
+\begin{tikzpicture}
+\begin{axis}[ybar, width=0.95\textwidth, height=4.8cm, bar width=6.5pt, ymin=0, ymax=1.08,
+  symbolic x coords={M1,M2,M3,M4,M5,M6,M7,M8}, xtick=data, enlarge x limits=0.08,
+  ylabel={recall@56}, ymajorgrids, grid style={black!10},
+  legend style={at={(0.5,1.02)},anchor=south,font=\scriptsize,legend columns=3,draw=none},
+  tick label style={font=\scriptsize}, label style={font=\scriptsize}]
+\addplot[fill=base,draw=base!70!black] coordinates {(M1,0.54) (M2,0.18) (M3,0.03) (M4,0.13) (M5,0.09) (M6,0.06) (M7,0.26) (M8,0.00)};
+\addplot[fill=revc,draw=revc!70!black] coordinates {(M1,0.55) (M2,0.07) (M3,0.01) (M4,0.60) (M5,0.78) (M6,0.02) (M7,0.26) (M8,1.00)};
+\addplot[fill=rl,draw=rl!70!black] coordinates {(M1,1.00) (M2,1.00) (M3,0.07) (M4,0.11) (M5,0.11) (M6,0.25) (M7,1.00) (M8,0.00)};
+\legend{Base Qwen3 (single-turn), \code{gpt-6.1-sol} (multi-turn agent), RL Fast Muon v50 (single-turn)}
+\end{axis}
+\end{tikzpicture}}
+\caption{Held-out ledger B recall@56 by anomaly type: single-turn RL reaches 1.00 on cash and shadow-account anomalies (M1, M2, M7) and outperforms GPT on weekend anomalies (M6), whereas the multi-turn GPT agent leads on timing rules (M4, M5) and cross-links (M8, $n=5$).}
+\label{fig:rl_marking}
+\end{figure}
+
+\subsection{Online evaluation setup}
+\label{sec:eval_setup}
+
+\textbf{Hardware and serving.} Each run is one Slurm job on PACE ICE: one H200 for Qwen3-30B-A3B and the RL model (\code{--max-model-len 16384}, thinking off), one L40S for Qwen2.5-32B-AWQ. vLLM serves the model locally; the Investigator runs 16 cases at once. A full ledger takes about 2 hours plus 10 minutes of server start-up; median latency is 6--16\,s per case with 5.6--5.8 tool calls. We checked that 16 concurrent cases add no more variation than repeating a run (verdicts differ on 2.05--2.20\% of cases versus 1.85--2.30\% between two 4-worker runs).
+
+\textbf{Datasets.} Every run covers a full frozen sample (about 2,000 cases: all anomalous candidates plus 1,200 normals). The Critic reads a 400-case prefix of A for the Qwen3 models.
+
+\textbf{Metrics.} The sample over-represents anomalies (40\% vs 3.3\%), so every normal case is weighted back to the candidate pool (weight $\approx$19.5). \emph{Recall} = share of candidate anomalies flagged. \emph{FP rate} = share of normals flagged. \emph{Precision} = TP / (TP + weighted FP), i.e.\ at the natural 3.3\% prevalence. \emph{Reviews per 1,000 candidates} = how many entries a human must look at. For ranking we use P(exception) (the model's confidence) and report average precision (AP), ROC-AUC and \emph{recall@56} / \emph{recall@193}: recall when 56 or 193 of every 1,000 candidates are reviewed, the review rates of the Gemini and GPT baselines. Differences come with 95\% paired-bootstrap intervals (2,000 resamples, seed 6220).
+
+\textbf{Methods compared.} (a) The JET rules alone (3.3\% precision, 1,000 reviews per 1,000). (b) Zero-shot \code{gpt-6.1-sol} and \code{gemini-3.8-flash} with our v2 prompt and the five tools. (c) The static Investigator \code{v0} (Qwen3-30B-A3B or our RL model). (d) The \textbf{static Investigator/Reviewer system} \code{v\_reviewer}, the proposal's baseline for RQ1. (e) Harnesses evolved by the loop, gated by the performance gate or the risk-aware gate. We ran seven experiments (E1--E7); Table~\ref{tab:exps} maps them to the measurements below.
+
+\begin{table}[H]
+\centering\small
+\caption{Experiments.}
+\label{tab:exps}
+\begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X l l@{}}
+\toprule
+ID & What & Ledger & Result \\ \midrule
+E1, E2 & Base vs RL model: single-turn dossier (E1) and multi-turn tool agent (E2) & A, B & Exp.~1 \\
+E3, E5 & Harness evolution: hand-written patches (Qwen2.5), then LLM Critic rounds 1--2 (both Qwen3 models), both gates & A$\to$B$\to$C & Exp.~2 \\
+E4, E6 & Static Investigator/Reviewer system vs Investigator alone & B & Exp.~3 \\
+E7 & Final test: \{base, RL\} $\times$ \{static, evolved\} plus the Reviewer, run once & D & Exp.~4 \\
+-- & Per-anomaly-type attribution of every change & B, D & Exp.~5 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ======================================================================
+\section{Experimental results}
+\label{sec:results}
+
+\subsection{Experiment 1: zero-shot baselines and the RL model (E1, E2)}
+
+\begin{table}[H]
+\centering\small
+\caption{Static Investigators on ledger B (2,002 cases, \code{v0} harness unless noted).}
+\label{tab:baselines}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Investigator & Recall & FP rate & Precision @3.3\% & Reviews / 1k \\ \midrule
+JET rules only & 1.000 & 1.000 & 0.033 & 1000 \\
+\code{gpt-6.1-sol} (zero-shot) & 0.485 & 0.182 & 0.084 & 193 \\
+\code{gemini-3.8-flash} (zero-shot) & 0.153 & 0.052 & 0.091 & 56 \\
+Qwen2.5-32B-Instruct-AWQ & 0.688 & 0.609 & 0.037 & 612 \\
+Qwen3-30B-A3B (base) & 0.561 & 0.338 & 0.054 & 346 \\
+Qwen3-30B-A3B RL (ours) & 0.367 & 0.083 & \textbf{0.131} & \textbf{93} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The RL model is the most precise Investigator we have, ahead of both closed models, while flagging far fewer entries. Its gain depends on the setting (Table~\ref{tab:rl}). In its own single-turn format on ledger A (unseen during randomized-ledger RL training, like B and D in Table~\ref{tab:rl_heldout}) it is much better (AP +0.139). As a multi-turn tool agent the gain shrinks: no significant difference on 400 A cases, and a small but significant gain on B (recall@56 +5.1 points, AP +0.016). ROC-AUC does not move: when transferred zero-shot into the multi-turn harness, RL improves the top of the ranking, not the overall ordering.
+
+\begin{table}[H]
+\centering\small
+\caption{RL minus base model, paired bootstrap 95\% CI. Bold: interval excludes 0.}
+\label{tab:rl}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Setting & Ledger (cases) & $\Delta$ recall@56 & $\Delta$ recall@193 & $\Delta$ AP & $\Delta$ ROC-AUC \\ \midrule
+E1 single-turn & A (1,998) & \textbf{+.205} [.160, .254] & \textbf{+.160} [.117, .203] & \textbf{+.139} [.102, .191] & \textbf{+.131} [.108, .154] \\
+E2 multi-turn & A (400) & +.001 [$-$.080, .091] & +.017 [$-$.080, .094] & +.001 [$-$.016, .049] & $-$.021 [$-$.074, .030] \\
+E2 multi-turn & B (2,002) & \textbf{+.051} [.011, .088] & \textbf{+.052} [.018, .085] & \textbf{+.016} [.006, .032] & $-$.000 [$-$.023, .022] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Experiment 2: the two gates on evolved patches (RQ2)}
+
+Each row of Table~\ref{tab:gates} is one proposal judged by both gates on the same pair of ledger-B runs. The stable set holds the cases the baseline got right in all three baseline runs; the \emph{noise floor} is how many of them flip when one baseline run is compared with the stable set built from the other two.
+
+\begin{table}[H]
+\centering\scriptsize
+\caption{Gate decisions on ledger B. wF1 = F1 with each false positive weighted to A's 3.28\% candidate prevalence. Flips = share of the stable set broken (risk limit 2\%).}
+\label{tab:gates}
+\begin{tabularx}{\textwidth}{@{}l l >{\raggedright\arraybackslash}X r r r c c >{\raggedright\arraybackslash}p{2.3cm}@{}}
+\toprule
+Investigator & Round & Proposal (critic) & Recall & wF1 & Flips & Perf. & Risk & Failed risk checks \\ \midrule
+Qwen2.5-32B & 1 & peer-rate tool + 2 lines + forced check (table) & .688$\to$.930 & .070$\to$.082 & 34.4\% & \ok & \no & stable \\
+(stable 985, & 2 perf. & + clearance rule + forced clearance (table) & .930$\to$.608 & .082$\to$.166 & 22.3\% & \ok & \no & recall, subtype (M5 $-$74, M7 $-$48 pts, M8 4 of 5 lost), stable \\
+noise $\approx$1\%) & 2 risk & -- & \multicolumn{6}{l}{Critic abstains: every remaining patch group needed the rejected peer patch} \\ \midrule
+Qwen3 base & 1 & peer-rate tool + forced check + median rule (LLM) & .561$\to$.802 & .097$\to$.110 & 25.4\% & \ok & \no & stable; \textbf{recurs on C} \\
+(stable 972, & 2 risk & conditional-share tool + concentration rule (LLM) & .561$\to$.612 & .097$\to$.127 & 22.7\% & \ok & \no & subtype, stable \\
+noise 8--10\%) & & & & & & & & \\ \midrule
+Qwen3 RL & 1 & peer-rate tool + 2 rules (LLM) & .367$\to$.680 & .192$\to$.100 & 30.1\% & \no & \no & wF1, stable \\
+(stable 1,335, & 2 & 2 patches, timing concentration (LLM) & .367$\to$.643 & .192$\to$.108 & 26.1\% & \no & \no & wF1, stable \\
+noise 1--1.7\%) & & & & & & & & \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Findings.}
+\begin{itemize}
+\item \textbf{H2 is supported.} Four of six gated proposals were accepted by the performance gate and rejected by the risk gate. The two cleanest cases are on Qwen2.5 (noise floor $\approx$1\%): the peer-rate patch raised recall by 24 points but broke 34\% of reliably correct cases, and the clearance patch doubled weighted F1 by clearing timing false alarms while giving back 32 points of recall and almost all of M5, M7 and M8. A performance-only branch would have taken both.
+\item \textbf{The disagreement recurs out of sample.} Re-running Qwen3 base round 1 on the never-used ledger C gave the same split for the same reason.
+\item \textbf{A risk gate needs a quiet baseline.} Qwen3 base's three baseline runs disagree on 8--10\% of the stable set, above the 2\% limit, so its stable check cannot tell a harmful patch from noise; we therefore count its two disagreements as supporting but not decisive. The RL model is much more repeatable (1.0--1.7\%) but was rejected by both gates: its patches made it flag four to five times more normals, and weighted F1 fell.
+\item \textbf{Why patches hurt.} Every evolved patch pushed the agent to compare a user's timing rate with peers. That catches the ``unusual user'' types but also flags every normal weekend or late entry by the same users, and 93\% of the candidate pool is hit by a timing rule.
+\end{itemize}
+
+\subsection{Experiment 3: the static Investigator/Reviewer system (E4, E6)}
+
+\begin{table}[H]
+\centering\small
+\caption{Adding the independent Reviewer on ledger B, paired bootstrap (with Reviewer minus without).}
+\label{tab:reviewer}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Model & Recall & Prec.\ @3.3\% & $\Delta$ recall@56 & $\Delta$ AP & $\Delta$ ROC-AUC \\ \midrule
+Base & .561$\to$.524 & .054$\to$.056 & +.004 [$-$.027, .034] & +.001 [$-$.005, .007] & $-$.003 [$-$.020, .015] \\
+RL & .367$\to$.348 & .131$\to$.146 & +.005 [$-$.018, .028] & +.001 [$-$.008, .012] & +.004 [$-$.011, .019] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The Reviewer trades a few points of recall for a slightly lower false-positive rate. None of the ranking changes is significant. On ledger D it overturned 53 of the base model's verdicts and 20 of the RL model's; of the RL model's 20, 13 cleared real anomalies and 7 correctly cleared false alarms (Section~\ref{sec:examples}).
+
+\subsection{Experiment 4: final test on ledger D (E7, RQ1)}
+
+Because no patch passed the risk gate, each model's evolved risk-branch harness $H_k$ equals the static harness $H_0$, so the harness effect in the 2$\times$2 design is exactly zero by construction. The real comparison on D is therefore between models and between the Investigator alone and the static Investigator/Reviewer system.
+
+\begin{table}[H]
+\centering\small
+\caption{Ledger D, each frozen system run once on all 2,003 cases.}
+\label{tab:final}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+System & Recall & FP rate & Prec.\ @3.3\% & Reviews/1k & AP & recall@56 & recall@193 \\ \midrule
+Base, $H_0$ (= $H_k$) & .563 & .323 & .056 & 331 & .058 & .165 & .394 \\
+Base + Reviewer & .507 & .292 & .056 & 300 & .056 & .167 & .387 \\
+RL, $H_0$ (= $H_k$) & .326 & .083 & .117 & 91 & \textbf{.073} & \textbf{.216} & \textbf{.420} \\
+RL + Reviewer & .314 & .074 & \textbf{.126} & \textbf{82} & .071 & .214 & .420 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+\begin{axis}[ybar, width=0.95\textwidth, height=5.2cm, bar width=9pt, ymin=0, ymax=0.62,
+  symbolic x coords={Recall,FP rate,Precision@3.3\%,recall@56,recall@193},
+  xtick=data, enlarge x limits=0.12, ylabel={value}, ymajorgrids, grid style={black!10},
+  legend style={at={(0.5,1.02)},anchor=south,legend columns=4,font=\scriptsize,draw=none},
+  tick label style={font=\scriptsize}, label style={font=\scriptsize},
+  nodes near coords, every node near coord/.append style={font=\tiny,rotate=90,anchor=west}, nodes near coords style={/pgf/number format/fixed,/pgf/number format/precision=3}]
+\addplot[fill=base,draw=base!70!black] coordinates {(Recall,0.563) (FP rate,0.323) (Precision@3.3\%,0.056) (recall@56,0.165) (recall@193,0.394)};
+\addplot[fill=base!45,draw=base!70!black] coordinates {(Recall,0.507) (FP rate,0.292) (Precision@3.3\%,0.056) (recall@56,0.167) (recall@193,0.387)};
+\addplot[fill=rl,draw=rl!70!black] coordinates {(Recall,0.326) (FP rate,0.083) (Precision@3.3\%,0.117) (recall@56,0.216) (recall@193,0.420)};
+\addplot[fill=rl!45,draw=rl!70!black] coordinates {(Recall,0.314) (FP rate,0.074) (Precision@3.3\%,0.126) (recall@56,0.214) (recall@193,0.420)};
+\legend{Base $H_0$, Base + Reviewer, RL $H_0$, RL + Reviewer}
+\end{axis}
+\end{tikzpicture}
+\caption{Ledger D results. The RL model flags a quarter as many normals and ranks anomalies higher; the Reviewer changes little.}
+\label{fig:final}
+\end{figure}
+
+\textbf{Contrasts on D} (paired bootstrap): RL vs base at $H_0$: recall@56 \textbf{+.051} [.012, .087], AP \textbf{+.014} [.004, .030], ROC-AUC $-$.006 [$-$.030, .017]. RL+Reviewer vs base+Reviewer: recall@56 \textbf{+.048} [.006, .089], AP \textbf{+.015} [.005, .030]. Harness $H_k$ vs $H_0$ and the interaction: 0 for both models.
+
+\textbf{Answer to RQ1.} H1 is \emph{not} supported in the form we proposed. Under the risk-aware gate, evolution never moved away from the static harness, so it neither beat nor lost to the static system. Under the performance gate, evolution would have bought recall with false alarms (Experiment 2), which fails H1's ``fewer reviews'' condition. The precision gain on D came from changing the model's weights (RL), not the harness. Compared with the JET rules alone, the best system raises precision from 3.3\% to 12.6\% and cuts the review load from 1,000 to 82 per 1,000 candidates, at 31\% recall.
+
+\subsection{Experiment 5: which components and changes matter (RQ3)}
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+\begin{axis}[ybar, width=0.95\textwidth, height=5cm, bar width=7pt, ymin=0, ymax=1.05,
+  symbolic x coords={M1,M2,M3,M4,M5,M6,M7,M8}, xtick=data, enlarge x limits=0.07,
+  ylabel={share flagged (verdict)}, ymajorgrids, grid style={black!10},
+  legend style={at={(0.98,0.97)},anchor=north east,font=\scriptsize,legend columns=2},
+  tick label style={font=\scriptsize}, label style={font=\scriptsize}]
+\addplot[fill=base,draw=base!70!black] coordinates {(M1,0.983) (M2,0.717) (M3,0.467) (M4,0.475) (M5,0.51) (M6,0.468) (M7,0.417) (M8,0.0)};
+\addplot[fill=rl,draw=rl!70!black] coordinates {(M1,0.992) (M2,0.783) (M3,0.192) (M4,0.142) (M5,0.11) (M6,0.168) (M7,0.125) (M8,0.0)};
+\legend{Base $H_0$, RL $H_0$}
+\end{axis}
+\end{tikzpicture}
+\caption{Ledger D, share of each anomaly type the Investigator calls an exception. Normals: base 32.3\%, RL 8.3\%.}
+\label{fig:types}
+\end{figure}
+
+\begin{itemize}
+\item \textbf{RL vs base (D).} RL ranks the cash types much higher: recall@56 +24 points on M1 [11, 34] and +18 on M2 [3, 31], +5 on M3 [0.3, 12]. Its verdicts are much more conservative on the timing types: it flags 28--40 points fewer M3--M7 cases (all significant). RL learned ``unusual user + cash'' well and treats timing alone as weak evidence.
+\item \textbf{Harness patches (B).} The peer-rate patches raise the flagged share of M3--M6 for both models (``helps'' in the verdict view) but lower M1 in the ranking view, and raise the false-alarm rate on normals from 34\% to 43--59\% (base) and from 8\% to 35--49\% (RL).
+\item \textbf{Reviewer.} No type changes significantly on D; on B it lowers the flagged share of M1 and M3 for the base model.
+\item \textbf{Hard types for everyone.} M3--M6 (an ordinary entry by an unusual user at an unusual time) stay below 0.2 recall@56 in every system, and M8 (9 cases) is never caught. Across the Critic's diagnoses, root causes were \code{skill\_missing} (no peer comparison tool), \code{middleware\_mismatch} (the agent clears without checking rates) and \code{prompt\_ambiguity} (comparing with the busiest user instead of the median); no failure was attributed to tool schemas.
+\end{itemize}
+
+\subsection{Case studies: easy, medium and hard examples}
+\label{sec:cases}
+
+To show where the RL model helps and where it does not, we compare the base Qwen3-30B-A3B and our RL model case by case on test ledger D, both with the static harness \code{v0} (the runs behind Table~\ref{tab:final}). A model \emph{succeeds} on a case when its verdict matches the hidden label (\code{audit\_exception} for an anomaly, \code{false\_alarm} for a normal entry).
+
+\begin{table}[H]
+\centering\small
+\caption{Ledger D, 2,003 cases, split by which model succeeds.}
+\label{tab:difficulty}
+\begin{tabular}{@{}llrrr>{\raggedright\arraybackslash}p{6.2cm}@{}}
+\toprule
+Level & RL / base & Cases & Anomalies & Normals & Where they come from \\ \midrule
+Easy & \good\ / \good & 1,030 (51\%) & 236 & 794 & cash anomalies by an unusual user (M1 117 of 120, M2 40); ordinary normals \\
+Medium & \good\ / \bad & 332 (17\%) & 26 & 306 & mostly normal timing entries the base model flags \\
+Medium & \bad\ / \good & 234 (12\%) & 216 & 18 & timing anomalies the base model flags and RL clears (M3--M6: 204) \\
+Hard & \bad\ / \bad & 407 (20\%) & 325 & 82 & M6 130, M4 60, M3 59, M5 44, all 9 M8, 13 M7; 82 normals both flag \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The two medium rows are the RL trade-off in miniature: RL clears 306 normal entries the base model wrongly flags, and pays for it by also clearing 216 anomalies the base model catches, including 204 timing cases (M3--M6). Each sampled normal stands for about 20 normals in the real candidate pool, so that trade raises precision at natural prevalence from 0.056 to 0.117. One example from each level follows (claims abridged, values as recorded).
+
+\begin{tcolorbox}[outbox,title={Easy \,$\cdot$\, JE-D-097008 \,$\cdot$\, anomaly M1 (high amount, cash, unusual user) \,$\cdot$\, base \good, RL \good}]
+\scriptsize
+\textbf{Case:} entered 2024-11-04 09:00 (Mon), user Max; 4210 22,500.00 D / 1000 Cash-in-hand 22,500.00 C; rules J1 high amount, J2 high cash.\\
+\textbf{Both models} call the same six tools (\code{user\_profile}, \code{account\_profile} $\times$2, \code{amount\_percentile} $\times$2, \code{related\_entries}). The evidence is unambiguous: account 4210 has only 23 lines and this amount is its maximum (\code{share\_of\_lines\_at\_or\_below = 1.0000}), and Max had posted to 4210 only six times.\\
+\textbf{Base} (6.9\,s): \code{audit\_exception}, confidence 0.95: ``22500.00 for account 4210 is at the 100\% percentile \dots\ Max only posted to account 4210 six times, which is rare compared to other users.''\\
+\textbf{RL} (27.0\,s): \code{audit\_exception}, confidence 0.90: same two facts, cited to EV-4 and EV-5.\\
+\textbf{Why easy:} the anomaly shows up in the entry itself (amount, account, cash), so any agent that checks the amount distribution catches it.
+\end{tcolorbox}
+
+\begin{tcolorbox}[outbox,title={Medium (RL succeeds, base fails) \,$\cdot$\, JE-D-054391 \,$\cdot$\, normal entry \,$\cdot$\, base \bad\ (false alarm), RL \good}]
+\scriptsize
+\textbf{Case:} entered 2024-02-04 08:02 (Sun), user Alice; 1600 Trade payables 19.68 D / 1000 Cash-in-hand 19.68 C, paying invoice JE-D-054116 (a rake); rule J4 weekend.\\
+\textbf{Base} (8.6\,s): \code{audit\_exception}, risk \code{unusual\_user}: ``The user's entry pattern shows she rarely posts on Sundays, with only 1040 entries on Sundays out of 13981 total entries.''\\
+\textbf{RL} (10.3\,s): \code{false\_alarm}: ``part of a consistent transaction with related entries \dots\ Alice's history shows normal posting patterns.''\\
+\textbf{What the data say:} 1,040 of 13,981 is 7.4\% of Alice's entries on Sundays, and her weekend rate (14.7\%) is right at the median user (15.1\%). The base model reads ``a minority of entries'' as ``rare'' and flags a routine 19.68 payment; this pattern makes up most of its 32\% false-alarm rate. RL has learned that a weekend posting alone is weak evidence.
+\end{tcolorbox}
+
+\begin{tcolorbox}[outbox,title={Medium (RL fails, base succeeds) \,$\cdot$\, JE-D-072937 \,$\cdot$\, anomaly M6 (weekend entry, unusual user) \,$\cdot$\, base \good, RL \bad\ (missed)}]
+\scriptsize
+\textbf{Case:} entered 2024-06-16 09:44 (Sun), document date 13 days earlier, user Fred; 1600 Trade payables 1,119.68 D / 1000 Cash-in-hand 1,119.68 C; rules J3 delayed 10--29 days, J4 weekend.\\
+\textbf{Base} (7.3\,s): \code{audit\_exception}: ``1119.68 for account 1600 is in the 86.54\% percentile \dots\ delayed 13 days \dots\ made on a Sunday, which is unusual for Fred, who typically posts on weekdays.''\\
+\textbf{RL} (18.1\,s): \code{false\_alarm}: ``linked to a related entry (JE-D-071875) and the amount of 1119.68 is within the expected range for account 1600 (p90: 1337.80).''\\
+\textbf{Reading it:} the base model is right, but for a reason that is true of every user (all of them post mostly on weekdays), which is exactly the reasoning that also produced the false alarm above. The visible signal is that Fred's weekend rate (18.4\%) is above the peer median (15.0\%), and that gap is produced by the injected anomalies themselves (Section~\ref{sec:failure}). RL clears it because the money trail matches, the failure our procedure warns about.
+\end{tcolorbox}
+
+\begin{tcolorbox}[outbox,title={Hard \,$\cdot$\, JE-D-090550 \,$\cdot$\, anomaly M6 (weekend entry, unusual user) \,$\cdot$\, base \bad, RL \bad\ (both missed)}]
+\scriptsize
+\textbf{Case:} entered 2024-09-21 08:14 (Sat), user Fred; 1600 Trade payables 1,373.76 D / 1000 Cash-in-hand 1,373.76 C, paying purchase invoice JE-D-090055 (a lawn mower); rule J4 weekend.\\
+\textbf{Both models} call only \code{user\_profile}, two \code{account\_profile}s and \code{related\_entries}, never \code{amount\_percentile}.\\
+\textbf{Base} (5.6\,s): \code{false\_alarm}, confidence 0.95: ``linked to a related entry with matching amounts and accounts, indicating a normal transaction.''\\
+\textbf{RL} (9.7\,s): \code{false\_alarm}, confidence 0.90: ``linked to a related entry with matching description, accounts, and amounts.''\\
+\textbf{Why hard:} the entry is an ordinary, correctly linked payment; the generator made it anomalous only by reassigning it to Fred. The only aggregate evidence is Fred's weekend rate (18.4\%, from EV-1: 558 Saturday + 567 Sunday of 6,099 entries) against a peer median of 15.2\%, a 3-point gap the base tools never put side by side, and one that exists only because of the injected anomalies; the per-entry clue (the invoice was posted by someone else) is the leak we hid. Our \code{peer\_rate} patch exposes exactly this comparison and does raise M6 recall, but it also makes the agent flag every weekend entry of users above the median, which is why both gates' runs show stable-set flips of 22--34\% (Table~\ref{tab:gates}). 130 of the 250 M6 anomalies on D fall in this hard group.
+\end{tcolorbox}
+
+\subsection{Failure analysis: why the RL model fails, why both fail, and root causes}
+\label{sec:failure}
+
+We measured the four groups of Table~\ref{tab:difficulty} on the ledger-D traces: which JET rules flagged the case, whether the case carries the label leak we closed, what each model's final reasoning cites (keyword match on its reasoning and claims), which tools it called, and its confidence. Table~\ref{tab:diag} gives the numbers; the root causes below follow from them.
+
+\begin{table}[H]
+\centering\small
+\caption{Diagnostics on ledger D, anomalies only unless stated. ``Money trail'' = the reasoning cites a matching or consistent related entry; ``peer / user pattern'' = it argues from the user's habits or other users.}
+\label{tab:diag}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X r r r@{}}
+\toprule
+ & Easy (both \good) & RL \bad\ / base \good & Hard (both \bad) \\
+ & 236 & 216 & 325 \\ \midrule
+Flagged \emph{only} by timing rules (J3/J4) & 14\% & 97\% & 96\% \\
+Linked invoice posted by a different user (the closed leak) & 88\% & 91\% & 89\% \\
+RL reasoning cites the money trail & 46\% & \textbf{100\%} & \textbf{100\%} \\
+RL reasoning argues from the user / peers & 52\% & 6\% & 5\% \\
+Base reasoning argues from the user / peers & -- & 69\% & 19\% \\
+RL \code{amount\_percentile} calls per case & 2.07 & 1.64 & 1.37 \\
+RL mean confidence in its verdict & 0.89 & 0.90 & 0.90 \\ \midrule
+\multicolumn{4}{@{}l}{\emph{For comparison, normal entries:} the leak is present on 1\% of timing-only normals; base argues from the user / peers on 66\% of}\\
+\multicolumn{4}{@{}l}{the 306 normals it wrongly flags; RL gives confidence 0.90 on 72\% of all 2,003 cases.}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Why the RL model fails where the base model succeeds (216 anomalies).} Almost all of these (97\%) are timing anomalies: an ordinary payment or invoice, reassigned by the generator to an unusual user and entered on a weekend, out of hours or late. Every one of RL's 216 wrong clears justifies itself the same way: the related invoice matches in amount, accounts and description, so the entry ``is part of a legitimate transaction''. Only 6\% mention the user at all. RL has learned a shortcut: \emph{a consistent money trail means false alarm}. The shortcut is right almost always (97\% of candidates are normal, and normal payments always match their invoices), which is why RL's false-alarm rate is 8\% instead of 32\%. But a reassigned-user anomaly keeps an intact money trail by construction, so the shortcut clears it too. The base model's ``wins'' here are not better reasoning: it argues ``unusual for this user'' on 69\% of these anomalies and on 66\% of the normals it wrongly flags, so its catches are the other side of its false alarms (Example JE-D-072937 vs JE-D-054391).
+
+\textbf{Why both models fail (407 cases).}
+\begin{itemize}
+\item \emph{325 anomalies:} 96\% are timing-only, and 130 are M6 (Fred, weekend). Both models call the same four or five tools, both clear on the money trail (100\% and 99\%), and neither compares the user's rate with other users, because the static tools return raw counts (``558 Saturday entries'') and never put a user's rate next to the peer median. Even with that comparison the signal is weak (Example JE-D-090550): Fred's weekend rate is 18.4\% against a median of 15.2\%, and root cause 1 explains why.
+\item \emph{82 normals:} both models flag them. 42 are flagged only by J1 (high amount): legitimate large purchases whose amount is in the top percentile of the account. Both models treat ``top 1\% of the account'' as suspicious, but J1 alone is 8.7\% precise on D, so the global account percentile is the wrong reference for a large but ordinary purchase.
+\end{itemize}
+
+\textbf{Root causes.}
+\begin{enumerate}
+\item \textbf{The timing anomalies carry almost no entry-level evidence once the leak is closed (data).} Fred's \emph{normal} entries are on weekends 15.3\% of the time, exactly the median user. His overall rate of 18.2\% is caused entirely by the 250 injected weekend anomalies. So nothing about one Fred weekend entry separates it from his other weekend entries: among D's weekend-only candidates, 187 of Fred's 987 are anomalies (19\%), and even a perfect ``Fred on a weekend'' rule stops at 19\% precision for this group. The one per-entry clue is that the linked invoice was posted by a different user (89--91\% of these anomalies, 1\% of normals), which is the generator leak we deliberately hid from the tools. The hard group is therefore hard by construction of a leak-free benchmark, not only because the models are weak.
+\item \textbf{The RL objective rewards the majority shortcut (training).} Even at the 30\% training anomaly share (constant-answer Brier baseline 0.790), clearing uncertain entries with a consistent money trail is rewarded on the 70\% normal majority, an effect amplified at natural 3.3\% prevalence. The type-level evidence agrees: even in RL's own single-turn format on ledger A and held-out B (Figure~\ref{fig:rl_marking}), its recall@56 on timing types stays low (0.03--0.25), while M1, M2 and M7 reach 1.0. In that format RL learned the cash and account types, which have strong entry-level evidence, and learned to clear the rest.
+\item \textbf{Training and deployment formats differ (RL).} RL was trained to answer a single prompt with the evidence already in it, but deployed as a multi-turn agent that must choose its own tools. Its gain over the base model disappears on ledger A in the multi-turn setting (E2), it calls \code{amount\_percentile} less on the cases it gets wrong (1.37--1.64 per case vs 2.07 on easy cases), and nothing in training rewarded calling a tool before clearing.
+\item \textbf{The static tools do not expose peer-relative rates (harness).} Both models compare a user with raw counts, which leads to ``rarely posts on Sundays'' for a user at the median. Our \code{peer\_rate} patch exposes the right comparison but, given root cause 1, it can only push all of a user's timing entries up together, which is why it raised recall and broke 22--34\% of stable cases (Table~\ref{tab:gates}).
+\item \textbf{Confidence is not calibrated (RL).} RL answers 0.90 on 72\% of cases, so its score barely ranks cases within a verdict. That limits how well a review budget (recall@56) can be spent and makes the Reviewer and the gates rely on verdicts alone.
+\item \textbf{Amount is judged against the wrong reference (both).} High-amount normals are flagged against the account-wide distribution rather than the item's or supplier's usual price or the user's own history.
+\end{enumerate}
+
+\subsection{Summary of measurements}
+
+We report seven experimental measurements: (1) single-turn non-agentic RL: dev checkpoint selection across three DAPO recipes and held-out evaluation on B and D (Tables~\ref{tab:rl_dev}, \ref{tab:rl_heldout}, Figures~\ref{fig:rl_curves}--\ref{fig:rl_marking}); (2) static and zero-shot Investigators on B (Table~\ref{tab:baselines}); (3) RL vs base in two settings and two ledgers (Table~\ref{tab:rl}); (4) six gate decisions with recurrence on C (Table~\ref{tab:gates}); (5) the Reviewer on B and D (Tables~\ref{tab:reviewer}, \ref{tab:final}); (6) the frozen final test on D with per-type attribution (Table~\ref{tab:final}, Figures~\ref{fig:final}--\ref{fig:types}); and (7) a case-level split of D into easy, medium and hard cases with one worked example each and a failure analysis (Tables~\ref{tab:difficulty}, \ref{tab:diag}).
+
+% ======================================================================
+\section{System screenshots, example outputs and code highlights}
+\label{sec:screens}
+
+\subsection{The system running}
+
+Figures~\ref{fig:capapi}--\ref{fig:capcheck} are terminal captures of the system, re-rendered at print resolution. Figures~\ref{fig:capdata}--\ref{fig:capcheck} are verbatim output of our code (pandas over our Parquet files, \code{loop.py}, \code{check.py}); Figure~\ref{fig:capapi} is the API exchange for one case, laid out from that case's run record.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figs/cap_api.png}
+\caption{API view, laid out from the run record of one case (tool calls, evidence values, finding and review as recorded): an ICE job starts the vLLM OpenAI-compatible server, then the Investigator calls \code{/v1/chat/completions} with the harness's tools. Each tool result becomes an evidence item; the Reviewer is a second, independent call. Shown: test query JE-D-046918 with the RL model and the static Investigator/Reviewer harness.}
+\label{fig:capapi}
+\end{figure}
+
+\textbf{Auditor dashboard.} The dashboard replays saved Investigator traces offline. It shows flagged entries in their original ledger order on the left, the selected entry's tool evidence and finding in the center, and the ranked review queue on the right. An auditor can select an entry in either list to inspect the evidence behind its priority.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figs/auditor_dashboard.jpg}
+\caption{Auditor dashboard replay of the saved GPT-6.1-sol Investigator v2 run on ledger B (2,002 cases). The highlighted cash payment, \code{JE-B-098232}, moves from position 1,906 in the sampled ledger to rank 6 in the review queue. The center panel shows the recorded finding and its cited evidence. The dashboard uses a budget of 56 reviews per 1,000 flagged entries.}
+\label{fig:auditor_dashboard}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figs/cap_data.png}
+\caption{Sample dataset and data structure: ledger D's runtime table (the only data tools may read), the JET candidate pool by rule, and the held-out anomaly counts by marking.}
+\label{fig:capdata}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figs/cap_loop.png}
+\caption{The evolution loop on the base Qwen3 model: the stable set and noise floor, round 1's gate disagreement (red), the two branches diverging, and the next ICE jobs the loop asks for, including the ledger-C confirmation.}
+\label{fig:caploop}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figs/cap_check.png}
+\caption{Self-check without a model: the whitelist rejects a planted cheating patch, every bundle composes, a toy conflict patch splits the gates, traceability edge cases, and weighted F1 refusing a ``flag everything'' patch.}
+\label{fig:capcheck}
+\end{figure}
+
+\subsection{Three example outputs}
+\label{sec:examples}
+
+All three come from the final test run on ledger D (RL model + Reviewer). Claims are abridged; values and evidence ids are as recorded.
+
+\begin{tcolorbox}[outbox,title={Example 1 \,$\cdot$\, JE-D-046918 \,$\cdot$\, hidden label: anomaly M2 (high cash disbursement) \,$\cdot$\, \textcolor{green!45!black}{correct catch}}]
+\scriptsize
+\textbf{Dossier:} entered 2023-11-20 (Mon), user Fred, 1600 Trade payables 3,112.09 D / 1000 Cash-in-hand 3,112.09 C; rules J1, J2.\\
+\textbf{Tools:} \code{user\_profile(Fred)} EV-1, \code{account\_profile(1600)} EV-2, \code{account\_profile(1000)} EV-3, \code{amount\_percentile(1600, 3112.09)} EV-4, \code{amount\_percentile(1000, 3112.09)} EV-5, \code{related\_entries} EV-6.\\
+\textbf{Finding:} \code{audit\_exception}, risk \code{unusual\_account}, confidence 0.95. Claim [EV-5]: ``the amount 3112.09 for account 1000 (Cash-in-hand) is in the top 1.25\% of amounts'' (EV-5: \code{share\_of\_lines\_at\_or\_below = 0.9875}).\\
+\textbf{Reviewer:} agree. \textbf{Latency:} 8.4\,s, 7 turns.
+\end{tcolorbox}
+
+\begin{tcolorbox}[outbox,title={Example 2 \,$\cdot$\, JE-D-053665 \,$\cdot$\, hidden label: normal \,$\cdot$\, \textcolor{green!45!black}{Reviewer correctly overturns a false alarm}}]
+\scriptsize
+\textbf{Dossier:} entered 2024-01-27 (Sat), document date 2023-11-06 (82-day delay), user Bob; 3400 COGS 3,549.20 D, 1576 input tax 674.35 D, 1600 Trade payables 4,223.55 C.\\
+\textbf{Investigator:} \code{audit\_exception}: ``the amounts for all three accounts are in the top 0.37\% of historical amounts, and the entry was delayed by 82 days, which is unusual for Bob.''\\
+\textbf{Reviewer (fresh conversation):} overturn $\to$ \code{false\_alarm}: ``the entry is part of a legitimate transaction with a related entry showing a matching payment. The Saturday entry is within Bob's normal posting pattern [1,287 Saturday entries, EV-1], and the high amount may reflect a large purchase.''
+\end{tcolorbox}
+
+\begin{tcolorbox}[outbox,title={Example 3 \,$\cdot$\, JE-D-013228 \,$\cdot$\, hidden label: anomaly M3 (delayed 10--29 days, unusual user) \,$\cdot$\, \textcolor{hold}{Reviewer wrongly clears it}}]
+\scriptsize
+\textbf{Dossier:} entered 2023-05-01, document date 2023-04-18 (13-day delay), user Fred; 3400 COGS 80.30 D, 1576 input tax 15.26 D, 1600 Trade payables 95.56 C.\\
+\textbf{Investigator:} \code{audit\_exception}: ``the entry has a 13-day delay, which is unusual for Fred.''\\
+\textbf{Reviewer:} overturn $\to$ \code{false\_alarm}: ``the delay is within the 10--29 range, and Fred has 85 entries in this range. The amount is within the normal distribution.''\\
+\textbf{Why it is wrong:} the Reviewer counts Fred's earlier delayed entries as evidence of normality, which is the ``he has done this before'' failure our procedure warns against: earlier occurrences may be anomalies too. This is the pattern behind 13 of the Reviewer's 20 overturns on D.
+\end{tcolorbox}
+
+\subsection{Code fragments we are proud of}
+
+\textbf{1. Two gates, one comparison} (\code{harness/gates.py}, abridged). The risk gate is the performance gate plus four audit checks, so a disagreement can only go one way, and both read the same pair of runs.
+
+\begin{lstlisting}
+def decide(base_rows, new_rows, untraceable_base=0.0, untraceable_new=0.0, prevalence=None):
+    base_rows, new_rows = _aligned(base_rows, new_rows)          # same cases, same order
+    base_m = _f1(base_flags, labels, prevalence)                 # each FP weighted back to 3.3%
+    new_m = _f1(new_flags, labels, prevalence)
+    performance = target_up and new_m["f1"] > base_m["f1"]
+    recall_ok = new_m["recall"] >= base_m["recall"] - 0.05
+    for mark in marks:                                           # every anomaly type
+        if len(b) < SMALL_TYPE:                                  # M8: count lost catches, not a rate
+            lost = sum(r["flag"] for r in b) - sum(r["flag"] for r in n)
+            if lost > SMALL_TYPE_LOSS: subtype_ok = False
+            continue
+        if _recall(b, flag) - _recall(n, flag) > 0.10: subtype_ok = False
+    trace_ok = untraceable_new <= untraceable_base + 0.02         # numbers must come from cited evidence
+    flip_rate = flips / len(stable)                              # stable = right in all 3 baseline runs
+    risk = performance and recall_ok and subtype_ok and trace_ok and flip_rate <= 0.02
+    return {"performance_accept": performance, "risk_accept": risk, "disagreement": performance != risk, ...}
+\end{lstlisting}
+
+\textbf{2. A whitelist that stops the Critic from cheating} (\code{harness/whitelist.py}). The Critic sees labels, so any patch that names who the anomalous users are, or which type an entry is, would leak them into the runtime agent.
+
+\begin{lstlisting}
+OPS = {"add_procedure", "add_tool", "set_middleware"}
+_BANNED = [
+    re.compile(r"\b(Max|Fred|David|Bob|Charlie)\b"),   # who posted anomalies
+    re.compile(r"\bM[1-8]\b"),                          # anomaly type ids
+    re.compile(r"\bJE-[A-D]-"),                         # entry ids
+    re.compile(r"linked[_\s-]?user", re.I),             # the 68%-precision leak
+    re.compile(r"\b1500\b"),                            # the J2 threshold
+    re.compile(r"\bmarking\b", re.I), re.compile(r"\bsource_posting_id\b"),
+]
+\end{lstlisting}
+
+\textbf{3. A run is gated only if it is exactly the proposal} (\code{harness/loop.py}). Every run records its patch list; the loop gates a run only when that list equals the branch's accepted patches plus this round's proposal. A rejected patch therefore can never return inside a later run, and each decision is about one proposal. Proposals are cached by a hash of the ledger-A run, the accepted/rejected lists and the critic model, which keeps run file names stable and the two branches on the same proposal until they diverge.
+
+\textbf{4. Fair ranking under ties} (\code{analysis/ranking.py}). The RL model scores on a 0.1 grid, so many cases tie at the review budget. Instead of letting the order of tied cases decide recall@56, each case in the tie group that straddles the budget counts for the fraction of the group that fits.
+
+% ======================================================================
+\section{Summary: good points, lessons learned, future work}
+\label{sec:summary}
+
+\textbf{Good points.}
+\begin{itemize}
+\item \textbf{A benchmark that cannot be gamed easily.} Four i.i.d.\ ledgers with fixed roles, opaque entry ids, label isolation asserted in code, closed user leak, frozen JET rules, hashed artefacts, and natural-prevalence scoring. For E7, each configuration ran once on ledger D after the harnesses were frozen.
+\item \textbf{The risk-aware gate did its job.} It rejected every patch that broke reliably correct cases, including a clearance patch that doubled weighted F1 by trading away three anomaly types, and the main disagreement recurred on ledger C.
+\item \textbf{Safe self-modification by construction.} The Critic can only emit typed, whitelisted patches; any component that sees labels is offline; the loop is reproducible from files on disk and tells you the next job to run.
+\item \textbf{A useful practical result.} On D, the RL Investigator with the Reviewer sends 82 of every 1,000 flagged entries for review, at 12.6\% precision and 31.4\% recall.
+\end{itemize}
+
+\textbf{Lessons learned.}
+\begin{itemize}
+\item \textbf{Measure noise before trusting a gate.} The base Qwen3 model's own repeat runs disagree on 8--10\% of the ``stable'' set, so a 2\% regression limit cannot be applied to it. Three baseline runs were essential.
+\item \textbf{A JET rule is the net, not the anomaly type.} Patches written for timing anomalies cleared or flagged every entry the same rule caught, which hurt unrelated types (M7, M8) that only happen to fall on weekends.
+\item \textbf{Weighted F1 rewards clearing.} At 3.3\% prevalence each cleared false alarm counts about 20 times, so a performance gate favours patches that clear aggressively.
+\item \textbf{The data shapes what any learner learns.} Each anomaly type belongs to one user in the stock generator, so training directly on stock ledger labels learns ``which user is suspicious'' (an A-label template lookup alone reaches 0.81 AP / 0.985 ROC-AUC on B). This pushed us to both procedurally anonymized RL training ledgers (Section~\ref{sec:anon_ex}, which closed the user-identity leak while staying within the same generator mechanism) and frozen weights plus harness patches. In single-turn RL, continuous Brier rewards combined with a 0.05 range filter also caused DAPO equal-group starvation across all three recipes once probabilities quantized onto a 0.1 grid.
+\item \textbf{Check whether the evidence exists before blaming the model.} For the timing anomalies, the only entry-level clue is the leak we closed; a type with no evidence in the tools cannot be fixed by prompts or by RL alone.
+\item \textbf{A second reader is not automatically a better reader.} The independent Reviewer repeats the Investigator's most common error (``it happened before, so it is normal'').
+\end{itemize}
+
+\textbf{Future improvements} (each tied to a root cause in Section~\ref{sec:failure}).
+\begin{itemize}
+\item \textbf{Treat cross-document user checks as a real audit control (root cause 1).} In a real ERP system, who entered the invoice and who posted the payment is legitimate evidence: it is a segregation-of-duties check. We would expose it as a tool (``preparer differs from the linked document's preparer'') and evaluate it on a generator variant where normal entries also change hands sometimes, so the benchmark measures the control rather than the generator artefact.
+\item \textbf{Contamination-aware peer features (root causes 1, 4).} Leave-one-out and time-windowed rates (a user's weekend activity in the last weeks vs their own history), and concentration by user $\times$ slice $\times$ account $\times$ item, instead of whole-history rates that the anomalies themselves inflate.
+\item \textbf{Fix the RL objective (root cause 2).} Sample training cases stratified by anomaly type or weight the reward per type; add contrastive pairs with the same intact money trail and different labels, so ``money trail matches'' stops predicting the label; add a small process reward for checking the user's peer rate before clearing a timing flag.
+\item \textbf{Train the deployed format (root cause 3).} Extend single-turn DAPO to multi-turn RL with the tools in the loop (replacing strict range filtering with mean-centered advantages to avoid equal-group starvation), and co-evolution of model and harness under the same risk gate.
+\item \textbf{Calibrated scores (root cause 5).} Carry our Brier-trained \code{p\_exception} and multi-sample averaging directly into the multi-turn harness (rather than single-sample quantized confidence), then rank by the review budget.
+\item \textbf{A hybrid detector (root causes 1, 6).} A statistical detector over user, timing, amount and item features (the Isolation Forest / supervised baselines from our proposal) offered to the agent as a tool, with the LLM verifying and explaining the evidence; amounts compared with the item's and supplier's usual price.
+\item \textbf{Harness evolution.} Give the Critic contrast cases (correct cases hit by the same rules) and a pre-screen on A, so it proposes narrower patches; run the loop on the RL model, whose low noise floor makes the risk gate meaningful; forbid ``prior occurrences'' as clearing evidence in the Reviewer.
+\item \textbf{Generalisation.} A generator variant with different anomaly users, and real ledger data, as the instructor recommended.
+\end{itemize}
+
+% ======================================================================
+\section{Outline of the code deliverable's README}
+\label{sec:readme}
+
+\begin{enumerate}
+\item \textbf{Overview.} One paragraph on the task (JET triage), the idea (frozen model, evolving harness, two gates) and the headline results; link to this report.
+\item \textbf{Repository layout.} \code{data/} (ledgers A--D, rules, manifest), \code{agent/} (Investigator runners, scorers), \code{harness/} (patches, catalog, whitelist, critic, gates, loop), \code{analysis/} (bootstrap, 2$\times$2, attribution), \code{runs/} (frozen traces), \code{reports/} (JSON results), \code{sft\_cluster/} (ICE jobs). The repository's top-level \code{rl-training/} on \code{main} contains the dossier exporter, reward checks, training recipes and checkpoint evaluation.
+\item \textbf{Setup and infrastructure.} PACE ICE access and the persistent cache (Section~\ref{sec:infra}); Python 3.9 environment for data generation (pandas 1.4.3, NumPy 1.23.1); runtime environment (pandas, PyArrow, NumPy, vLLM); \code{.env} with \code{OPENAI\_KEY} for the Critic (never committed); Hugging Face login for the private RL model.
+\item \textbf{Data.} Download the Zenodo files; run \code{scripts/generate\_ledger.py} once per seed (42, 1001, 2002, 3003), then \code{scripts/prepare\_dataset.py}; verify the hashes in \code{data/manifest.json}. State which folder each component may read.
+\item \textbf{Quick check (no GPU).} \code{python3 harness/check.py}.
+\item \textbf{Running the Investigator.} Locally: \code{probe\_openai.py run --ledger B} \code{--harness v0} (or \code{--patches ...}); on ICE: \code{MODEL=... LEDGER=... PATCHES=... WORKERS=16} \code{sbatch sft\_cluster/job\_ice\_run.sh}; resume behaviour; \code{--no-think}.
+\item \textbf{Running the evolution loop.} \code{LOOP\_MODEL=... LOOP\_CRITIC=llm python3 harness/loop.py}; reading its output; committing new patches/proposals before submitting the runs it asks for; ledger-C confirmation.
+\item \textbf{Final test.} Freezing harnesses; \code{FINAL=1} for ledger D; \code{analysis/two\_by\_two.py} and \code{analysis/attribution.py --preset D}.
+\item \textbf{Reproducing every table.} One command per table/figure of this report, with the run files it reads.
+\item \textbf{Adding a new model.} \code{REPLICATE\_ON\_OTHER\_MODELS.md}: what must stay fixed, adapters, single-turn fallback.
+\item \textbf{Known limitations and pitfalls.} Synthetic data; label-leak list; pandas 3 changes tool outputs; vLLM generation-config defaults.
+\item \textbf{Team, licence and citations.} Group 12 members; CC BY 4.0 for the generator data; references.
+\end{enumerate}
+
+% ======================================================================
+\section{AI-assisted documentation}
+\label{sec:ai}
+
+\textbf{Tools.} Claude (Anthropic, \url{https://claude.ai}) was used to draft this report and parts of the analysis code and documentation in the repository; \code{gpt-6.1-sol} (\url{https://platform.openai.com}) is part of the system itself as the Critic and as a baseline.
+
+\textbf{How it was used for this report.} Single request: ``prepare our final report in LaTeX'' with the course's six required sections. The assistant read our repository (READMEs, harness and analysis code, the JSON reports in \code{reports/}, the run traces on ledger D and the Parquet data), recomputed the verdict-level metrics in Tables~\ref{tab:baselines} and \ref{tab:final} from the run files, rendered the terminal captures from real command output, and drafted the text.
+
+\textbf{Our critique and checks.} Every number was traced to a file in \code{reports/} or recomputed from \code{runs/}; we checked that ledger-B recalls match \code{reports/rq2.json}. Points the draft had to handle carefully: the base Qwen3 model's high noise floor means its gate disagreements are supporting rather than decisive evidence; the evolved harness equals the static one, so the 2$\times$2 harness effect is zero by construction rather than measured; and RL's single-turn gain on A is in-distribution.
+
+% ======================================================================
+\begin{thebibliography}{15}\small
+\bibitem{coharness} Z.~Chen, T.~Xiao, H.~Zhu, Y.~Yuan, L.~Zhang, J.~Wang. Co-Harness: Co-evolving harnesses and model weights for LLM agents. arXiv:2607.22688, 2026.
+\bibitem{auditcopilot} M.~A.~Kadir, S.~S.~Macharla~Vasu, S.~S.~Nair, D.~Sonntag. AuditCopilot: Leveraging LLMs for fraud detection in double-entry bookkeeping. arXiv:2512.02726, 2025.
+\bibitem{dib} J.~Gronewald, S.~Stephan, A.~M.~Rombach, P.~Fettke. Generating synthetic journal entries for audit analytics: Method and dataset. \emph{Data in Brief}, 69:113257, 2026. Data: \url{https://doi.org/10.5281/zenodo.22014653}.
+\bibitem{hybrid} J.~Gronewald, A.~M.~Rombach, S.~Stephan, P.~Fettke. Anomaly detection in general ledger data: Results from a hybrid approach. Intl.\ Conf.\ on Auditing and AI, 2024; arXiv:2609.18228.
+\bibitem{schreyer} M.~Schreyer, T.~Sattarov, D.~Borth, A.~Dengel, B.~Reimer. Detection of anomalies in large scale accounting data using deep autoencoder networks. arXiv:1709.05254, 2017.
+\bibitem{fab} J.~Huang et al. FinancialAuditBench: Benchmark construction under differential privacy using real-world priors. arXiv:2609.32835, 2026.
+\bibitem{selfheal} S.~Tayebati, D.~Kumar, N.~Darabi, R.~Krishnan, A.~R.~Trivedi. Self-healing harness for runtime oversight of agent self-modification. arXiv:2609.24130, 2026.
+\bibitem{qwen3} Qwen Team. Qwen3 technical report. 2025. \url{https://huggingface.co/Qwen/Qwen3-30B-A3B}.
+\bibitem{vllm} W.~Kwon et al. Efficient memory management for large language model serving with PagedAttention. SOSP 2023. \url{https://github.com/vllm-project/vllm}.
+\bibitem{dapo} Q.~Yu et al. DAPO: An open-source LLM reinforcement learning system at scale. arXiv:2503.14476, 2025.
+\bibitem{muon} K.~Jordan et al. Muon: An optimizer for hidden layers in neural networks. 2024. \url{https://kellerjordan.github.io/posts/muon/}.
+\bibitem{adamw} I.~Loshchilov and F.~Hutter. Decoupled weight decay regularization. ICLR 2019.
+\bibitem{brier} G.~W.~Brier. Verification of forecasts expressed in terms of probability. \emph{Monthly Weather Review}, 78(1):1--3, 1950.
+\bibitem{sglang} L.~Zheng et al. SGLang: Efficient execution of structured language model programs. NeurIPS 2024.
+\bibitem{megatron} M.~Shoeybi et al. Megatron-LM: Training multi-billion parameter language models using model parallelism. arXiv:1909.08053, 2019.
+\end{thebibliography}
+
+% ======================================================================
+\appendix
+\section{Appendix: patches evaluated by the gates}
+
+\begin{small}
+\begin{tabularx}{\textwidth}{@{}l l l >{\raggedright\arraybackslash}X@{}}
+\toprule
+Patch & Op & Root cause & Content \\ \midrule
+\code{peer\_rate} / \code{llm\_d1f39f41} & add\_tool & skill\_missing & User's weekend, off-hours and late rates vs the peer median and maximum. \\
+\code{force\_reviewer} / \code{llm\_45e8c61e} & set\_middleware & middleware\_mismatch & If a timing case is cleared without \code{peer\_rate}, run it and ask again. \\
+\code{typical\_peer} / \code{llm\_8a4fe1c4} & add\_procedure & prompt\_ambiguity & Compare with the peer median, not the maximum or raw counts; recurrence alone does not explain an elevated rate. \\
+\code{money\_trail} & add\_procedure & prompt\_ambiguity & A consistent money trail does not clear an entry flagged for who or when. \\
+\code{clear\_unless\_peer} + \code{force\_clearance} & procedure + middleware & prompt\_ambiguity & A timing flag is a false alarm unless the user's rate is above the median (rejected: lost M5, M7, M8). \\
+\code{llm\_bb7ecee1} & add\_tool & skill\_missing & \code{conditional\_share}: user's share of a timing slice vs their share of all entries. \\
+\code{llm\_a6f9ab59} & add\_procedure & prompt\_ambiguity & Call \code{conditional\_share} for each applicable slice; a substantial excess over the median-user concentration warrants follow-up. \\
+\code{reviewer} & set\_middleware & middleware\_mismatch & The static system's independent Reviewer (not available to the Critic). \\
+\bottomrule
+\end{tabularx}
+\end{small}
+
+\end{document}

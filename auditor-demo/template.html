@@ -1,0 +1,757 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ledger B · Audit replay</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none';">
+<style>
+:root {
+  color-scheme: dark;
+  --background: #0b1118; --panel: #101923; --surface: #141f2b; --line: #263547;
+  --text: #eff5fa; --muted: #a5b5c6; --teal: #6de4d1; --amber: #ffd18a;
+  --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font: 15px/1.45 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--background); color: var(--text); }
+button { font: inherit; cursor: pointer; }
+button:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+select:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+button:disabled { opacity: .55; cursor: default; }
+.shell { max-width: 1900px; margin: auto; padding: 23px clamp(16px, 2.1vw, 36px) 16px; }
+.top { display: flex; justify-content: space-between; align-items: start; gap: 18px; margin-bottom: 18px; }
+.meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pill { border: 1px solid var(--line); border-radius: 100px; padding: 3px 9px; color: var(--muted); font-size: .77rem; white-space: nowrap; }
+.pill.replay { color: var(--teal); background: #102822; border-color: #245247; }
+.run-label { font-size: .77rem; color: var(--muted); }
+.run-select { max-width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px; background: var(--surface); color: var(--text); font: .77rem system-ui, sans-serif; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(1.7rem, 3vw, 2.6rem); line-height: 1.12; margin: 9px 0 4px; letter-spacing: -.04em; }
+h2 { font-size: 1.1rem; letter-spacing: -.015em; }
+h3 { font-size: 1.1rem; }
+.sub, .muted { color: var(--muted); }
+.sub { font-size: .85rem; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.top .actions { justify-content: flex-end; padding-top: 10px; }
+.control { padding: 7px 11px; border-radius: 7px; background: var(--surface); color: var(--text); border: 1px solid var(--line); white-space: nowrap; }
+.control:hover:not(:disabled) { border-color: #7f9bb0; }
+.primary { color: #092522; background: var(--teal); border-color: var(--teal); font-weight: 700; }
+#tour-progress { color: var(--teal); font: .76rem var(--mono); }
+.board { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.33fr) minmax(0, 1fr); gap: 13px; height: max(560px, calc(100dvh - 181px)); }
+.panel { min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); background: var(--panel); border-radius: 13px; overflow: hidden; }
+.panel header { padding: 13px 15px 11px; border-bottom: 1px solid var(--line); }
+.heading { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.counter { color: var(--muted); font: .75rem var(--mono); white-space: nowrap; }
+.scroll { overflow: auto; scrollbar-color: #3b5266 transparent; scrollbar-width: thin; min-height: 0; flex: 1; }
+.list { padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.list > * { flex: none; }
+.row { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 6px; text-align: left; width: 100%; color: var(--text); background: transparent; border: 1px solid transparent; padding: 8px 7px; border-radius: 8px; min-height: 61px; }
+.row:hover, .row:focus-visible { background: var(--surface); }
+.row.selected { background: #142b2d; border-color: #31786e; box-shadow: inset 3px 0 var(--teal); }
+.rank, .numeric { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.rank { color: var(--muted); font-size: .77rem; text-align: right; padding-top: 3px; }
+.row-title, .row-meta { display: flex; align-items: baseline; gap: 5px 8px; flex-wrap: wrap; }
+.row-title { justify-content: space-between; font-size: .89rem; font-weight: 650; }
+.row-title span:first-child { overflow-wrap: anywhere; }
+.row-meta { margin-top: 3px; color: var(--muted); font-size: .72rem; }
+.row-meta .numeric { white-space: nowrap; }
+.row-reason { display: block; margin-top: 3px; font-size: .77rem; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tag { border-radius: 4px; padding: 1px 4px; color: var(--teal); background: #153933; font-weight: 650; }
+.tag.amber { color: var(--amber); background: #33271a; }
+.budget-line { color: var(--amber); border-block: 1px solid #725733; background: #211c19; padding: 8px 10px; font-size: .77rem; }
+#investigation { padding: 14px; }
+.case-title { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; justify-content: space-between; }
+.case-title .numeric { color: var(--teal); font-size: .78rem; }
+.snapshot { margin: 10px 0; padding: 10px 11px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; }
+.snapshot p + p { margin-top: 4px; }
+.snapshot .numeric { font-size: .78rem; }
+.trace-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.trace-links .control { padding: 4px 7px; font-size: .78rem; }
+.stage { margin-top: 14px; }
+.stage-title { font-size: .83rem; font-weight: 700; margin-bottom: 5px; }
+.stage-title span { color: var(--teal); margin-right: 6px; }
+details { border: 1px solid var(--line); border-radius: 7px; margin-bottom: 5px; background: var(--surface); }
+summary { padding: 6px 9px; cursor: pointer; font-size: .84rem; list-style-position: inside; }
+summary .tag { font: .73rem var(--mono); margin-right: 5px; }
+details[open] summary { border-bottom: 1px solid var(--line); }
+.ev-body { padding: 8px; }
+.call { display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); font: .74rem var(--mono); }
+pre { margin: 6px 0 0; padding: 8px; background: #0c151e; color: #d5e1ed; border-radius: 5px; font: .75rem/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 36vh; overflow: auto; }
+pre mark { background: var(--teal); color: #092522; }
+.related { margin: 6px 0; font-size: .8rem; }
+.entry-lines { width: 100%; border-collapse: collapse; font-size: .79rem; margin-top: 4px; }
+.entry-lines td { border-bottom: 1px solid var(--line); padding: 4px; }
+.entry-lines td:last-child { text-align: right; }
+.claim { border: 1px solid #345958; background: #152c2e; color: var(--teal); border-radius: 5px; padding: 3px 6px; text-align: left; margin-top: 6px; font-size: .77rem; }
+.flash { animation: flash 1.3s ease; }
+@keyframes flash { 0%, 35% { background: #285855; } }
+.explanation { font-size: .83rem; }
+.outcome { color: #e0c6ff; margin-top: 6px; font-size: .83rem; }
+.statusbar { display: flex; gap: 8px 18px; flex-wrap: wrap; align-items: center; padding: 9px 1px 0; font-size: .78rem; color: var(--muted); }
+#status { color: var(--teal); }
+#preview { position: fixed; z-index: 3; pointer-events: none; width: min(330px, calc(100vw - 20px)); padding: 11px 13px; border: 1px solid #396a68; border-radius: 8px; background: #13232c; color: var(--text); box-shadow: 0 8px 24px #0009; font-size: .83rem; overflow-wrap: anywhere; }
+#preview strong { display: block; color: var(--teal); margin-bottom: 3px; }
+[hidden] { display: none !important; }
+@media (max-width: 1020px) {
+  .top { display: block; }
+  .top .actions { justify-content: start; }
+  .board { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr); height: 70vh; min-height: 520px; }
+}
+@media (max-width: 720px) {
+  .board { grid-template-columns: 1fr; height: auto; }
+  .panel { height: 460px; }
+  .panel:nth-child(2) { height: 570px; }
+}
+@media (prefers-reduced-motion: reduce) { .flash { animation: none; } }
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="top">
+    <div>
+      <div class="meta"><span class="pill replay">Recorded audit replay</span><span class="pill">Ledger B</span><label class="run-label" for="run">Saved run</label><select class="run-select" id="run"></select></div>
+      <h1>From ledger to review queue</h1>
+      <p class="sub">Follow a flagged journal entry from its original position to its review priority.</p>
+    </div>
+    <div class="actions" aria-label="Replay controls">
+      <button class="control primary" id="play">▶ Play walkthrough</button>
+      <button class="control" id="spotlight">Show buried entry</button>
+      <button class="control" id="replay">Replay prioritization</button>
+      <button class="control" id="jump">Jump to selected rank</button>
+      <button class="control" id="cutoff">Jump to cutoff</button>
+      <button class="control" id="reset">Reset</button>
+    </div>
+  </header>
+  <div class="board">
+    <section class="panel" aria-labelledby="ledger-title">
+      <header><div class="heading"><h2 id="ledger-title">Flagged entries</h2><span id="case-count" class="counter"></span></div><p class="sub">Original ledger order by entry time</p></header>
+      <div id="ledger" class="scroll list" aria-label="Original flagged entries" tabindex="0"></div>
+    </section>
+    <section class="panel" aria-labelledby="trace-title">
+      <header><div class="heading"><h2 id="trace-title">Investigation</h2><span id="position" class="counter"></span></div><p class="sub">Case dossier, tool results, and recorded finding</p></header>
+      <div id="investigation" class="scroll" aria-label="Selected case evidence" tabindex="0"></div>
+    </section>
+    <section class="panel" aria-labelledby="queue-title">
+      <header><div class="heading"><h2 id="queue-title">Review queue</h2><span id="queue-mode" class="counter"></span></div><p id="queue-note" class="sub"></p></header>
+      <div id="queue" class="scroll list" aria-label="Auditor review queue" tabindex="0"></div>
+    </section>
+  </div>
+  <footer class="statusbar"><span id="tour-progress" hidden></span><span id="status" role="status"></span><span id="budget-note"></span><span id="source-note" title=""></span></footer>
+</main>
+<div id="preview" role="tooltip" hidden></div>
+<script type="application/json" id="replay-data"><!-- REPLAY_DATA --></script>
+<script>
+"use strict";
+const dataElement = document.getElementById("replay-data");
+if (dataElement.textContent.trim() === "<!-- REPLAY_DATA -->") {
+  location.replace("../AUDITOR_DEMO.html");
+} else {
+const manifest = JSON.parse(dataElement.textContent);
+dataElement.remove();
+const nodes = {};
+for (const id of ["ledger", "queue", "investigation", "replay", "jump", "cutoff", "reset", "preview",
+  "case-count", "position", "queue-mode", "queue-note", "budget-note", "status", "run", "source-note",
+  "play", "tour-progress", "spotlight"]) {
+  nodes[id] = document.getElementById(id);
+}
+const rows = {ledger: new Map(), queue: new Map()};
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const number = new Intl.NumberFormat("en-US");
+const amountFormat = new Intl.NumberFormat("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const questions = {
+  user_profile: "How does this user usually post?",
+  account_profile: "How is this account used across the ledger?",
+  user_account_frequency: "How often does this user post to the account?",
+  amount_percentile: "How unusual is the amount for this account?",
+  related_entries: "What does the linked entry show?",
+};
+let ranked, cutoff, intro, records, ranks, positions, idsInOrder, spotlight;
+let selected;
+let mode = "original";
+let frame = null;
+let animation = null;
+let previewOwner = null;
+let tour = null;
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function caseInfo(record) {
+  return record.evidence["EV-0"].case;
+}
+
+function description(record) {
+  return caseInfo(record).lines.find(line => line.text)?.text || "Journal entry";
+}
+
+function summaryClaim(record) {
+  const claims = (record.finding.claims || []).filter(claim => record.evidence[claim.evidence_id]);
+  const patterns = {
+    timing: /delay|weekday|hour|entered/i,
+    linkage: /related|linked|invoice|payment/i,
+    amount: /amount|percentile/i,
+    unusual_account: /account|frequency/i,
+    unusual_user: /user|frequency/i,
+    none: /linked.*(?:amount|description)/i,
+  };
+  const preferred = patterns[record.finding.risk_type];
+  return claims.find(claim => claim.evidence_id !== "EV-0" && preferred?.test(claim.field))
+    || claims.find(claim => claim.evidence_id !== "EV-0") || claims[0];
+}
+
+function claimText(claim) {
+  return `${claim.field} · ${claim.value}`;
+}
+
+function verdictText(record) {
+  return record.finding.verdict === "audit_exception" ? "Audit exception" : "False alarm";
+}
+
+function selectedRank() {
+  return records.get(selected).score === null ? "Unscored" : `#${number.format(ranks.get(selected))}`;
+}
+
+function announce(text) {
+  nodes.status.textContent = text;
+}
+
+function showPreview(event, record) {
+  if (mode !== "ranked") return;
+  hidePreview();
+  const claim = summaryClaim(record);
+  const label = claim ? `Recorded claim · ${claim.evidence_id}` : "Recorded finding";
+  nodes.preview.replaceChildren(
+    element("strong", label),
+    element("span", claim ? claimText(claim) : record.finding.reasoning || verdictText(record)),
+  );
+  nodes.preview.hidden = false;
+  previewOwner = event.currentTarget;
+  previewOwner.setAttribute("aria-describedby", "preview");
+  const rect = event.currentTarget.getBoundingClientRect();
+  const width = nodes.preview.offsetWidth;
+  const height = nodes.preview.offsetHeight;
+  nodes.preview.style.left = `${Math.max(10, rect.left - width - 9)}px`;
+  nodes.preview.style.top = `${Math.max(10, Math.min(rect.top, innerHeight - height - 10))}px`;
+}
+
+function hidePreview() {
+  nodes.preview.hidden = true;
+  previewOwner?.removeAttribute("aria-describedby");
+  previewOwner = null;
+}
+
+function buildRow(id, queue) {
+  const record = records.get(id);
+  const data = caseInfo(record);
+  const button = element("button", undefined, "row");
+  button.type = "button";
+  button.dataset.id = id;
+  const rank = element("span", undefined, "rank");
+  const body = element("span");
+  const title = element("span", undefined, "row-title");
+  title.append(element("span", description(record)));
+  const amount = Math.max(...data.lines.map(line => Math.abs(Number(line.amount))));
+  const metric = element("span", amountFormat.format(amount), "numeric");
+  title.append(metric);
+  const details = element("span", undefined, "row-meta");
+  const identifier = element("span", id, "numeric");
+  const flags = element("span", queue ? data.posting_date : `${data.posting_date} · ${record.evidence["EV-0"].flagged_by_jet_rules.join(", ")}`);
+  const current = element("span", "Selected", "tag");
+  const priority = element("span", "Review first", "tag amber");
+  details.append(identifier, flags, priority, current);
+  const reason = element("span", undefined, "row-reason");
+  body.append(title, details, reason);
+  button.append(rank, body);
+  button.addEventListener("click", () => {
+    stopTour();
+    select(id, queue ? "ledger" : "queue");
+  });
+  if (queue) {
+    button.addEventListener("mouseenter", event => showPreview(event, record));
+    button.addEventListener("focus", event => showPreview(event, record));
+    button.addEventListener("mouseleave", hidePreview);
+    button.addEventListener("blur", hidePreview);
+  }
+  return {button, rank, metric, flags, current, priority, reason};
+}
+
+function updateRow(id, row, isRanked) {
+  const record = records.get(id);
+  const rank = ranks.get(id);
+  const isSelected = id === selected;
+  row.button.setAttribute("aria-pressed", String(isSelected));
+  row.button.classList.toggle("selected", isSelected);
+  row.current.hidden = !isSelected;
+  row.rank.textContent = isRanked && record.score === null ? "—" : number.format(isRanked ? rank : positions.get(id));
+  row.priority.hidden = !(isRanked && rank <= cutoff);
+  row.reason.hidden = !isRanked;
+  if (isRanked) {
+    row.metric.textContent = record.score === null ? "Unscored" : record.score.toFixed(2);
+    row.metric.title = "Exception score derived from recorded verdict and confidence";
+    row.flags.textContent = verdictText(record);
+    row.reason.textContent = record.finding.reasoning || verdictText(record);
+  } else {
+    const data = caseInfo(record);
+    row.metric.textContent = amountFormat.format(Math.max(...data.lines.map(line => Math.abs(Number(line.amount)))));
+    row.metric.title = "Largest journal line amount";
+    row.flags.textContent = `${data.posting_date} · ${record.evidence["EV-0"].flagged_by_jet_rules.join(", ")}`;
+  }
+}
+
+function scrollToRow(list, id, center = true) {
+  const container = nodes[list];
+  const button = rows[list].get(id).button;
+  const top = button.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+  container.scrollTop = Math.max(0, top - (center ? (container.clientHeight - button.offsetHeight) / 2 : 8));
+}
+
+function select(id, syncList) {
+  const previous = selected;
+  selected = id;
+  hidePreview();
+  for (const list of ["ledger", "queue"]) {
+    const isRanked = list === "queue" && mode !== "original";
+    for (const activeId of new Set([previous, selected])) {
+      updateRow(activeId, rows[list].get(activeId), isRanked);
+    }
+  }
+  if (syncList) scrollToRow(syncList, id);
+  renderInvestigation();
+  announce(mode === "ranked" ? `Selected · ${selectedRank()}` : "Selected in both lists");
+}
+
+function section(parent, number, name) {
+  const stage = element("section", undefined, "stage");
+  const title = element("h3", undefined, "stage-title");
+  title.append(element("span", number), document.createTextNode(name));
+  stage.append(title);
+  parent.append(stage);
+  return stage;
+}
+
+function evidenceBlock(record, id, title, tool) {
+  const details = element("details");
+  details.dataset.evidence = id;
+  const summary = element("summary");
+  summary.append(element("span", id, "tag"), document.createTextNode(title));
+  const body = element("div", undefined, "ev-body");
+  details.append(summary, body);
+  details.addEventListener("toggle", () => {
+    if (!details.open || body.childElementCount) return;
+    if (tool) {
+      const args = typeof tool.args === "string" ? tool.args : JSON.stringify(tool.args);
+      body.append(element("code", `${tool.tool}(${args})`, "call"));
+    }
+    if (id === "EV-0") {
+      const table = element("table", undefined, "entry-lines");
+      table.setAttribute("aria-label", "Journal lines");
+      for (const line of caseInfo(record).lines) {
+        const row = table.insertRow();
+        row.insertCell().textContent = line.cd_flag === "D" ? "Debit" : "Credit";
+        row.insertCell().textContent = `${line.gl_account} · ${line.gl_account_name}`;
+        row.insertCell().textContent = amountFormat.format(Number(line.amount));
+      }
+      body.append(table);
+    }
+    const evidence = record.evidence[id];
+    for (const linked of evidence?.related || []) {
+      const title = linked.lines.find(line => line.text)?.text || "Linked journal entry";
+      const relation = element("div", undefined, "related");
+      relation.append(element("strong", title), element("p", `${linked.entry_id} · Posted ${linked.posting_date}`, "muted"));
+      for (const line of linked.lines) {
+        const direction = line.cd_flag === "D" ? "Debit" : "Credit";
+        relation.append(element("p", `${direction} · ${line.gl_account_name} · ${amountFormat.format(Number(line.amount))}`));
+      }
+      body.append(relation);
+    }
+    body.append(element("pre", evidence ? JSON.stringify(evidence, null, 2) : "Evidence missing from this recording."));
+  });
+  return details;
+}
+
+function openEvidence(id, claim) {
+  const target = Array.from(nodes.investigation.querySelectorAll("details[data-evidence]"))
+    .find(details => details.dataset.evidence === id);
+  if (!target) return;
+  target.open = true;
+  // Render the expanded evidence before looking for the cited value.
+  requestAnimationFrame(() => {
+    const pre = target.querySelector("pre");
+    let hit;
+    if (claim && pre) {
+      const evidence = records.get(selected).evidence[id];
+      const raw = evidence ? JSON.stringify(evidence, null, 2) : pre.textContent;
+      const field = String(claim.field).split(".").at(-1);
+      const fieldAt = raw.indexOf(JSON.stringify(field) + ":");
+      const value = String(claim.value);
+      const from = fieldAt < 0 ? 0 : fieldAt + field.length + 3;
+      const exact = value ? raw.indexOf(value, from) : -1;
+      pre.textContent = raw;
+      if (exact >= 0 && (fieldAt < 0 || !raw.slice(from, exact).includes("\n"))) {
+        hit = element("mark", value);
+        pre.replaceChildren(raw.slice(0, exact), hit, raw.slice(exact + value.length));
+      }
+    }
+    target.classList.remove("flash");
+    void target.offsetWidth;
+    target.classList.add("flash");
+    target.scrollIntoView({block: "nearest"});
+    if (hit) pre.scrollTop = Math.max(0, hit.offsetTop - pre.offsetTop - 40);
+    target.querySelector("summary").focus({preventScroll: true});
+  });
+}
+
+function renderInvestigation() {
+  const record = records.get(selected);
+  const data = caseInfo(record);
+  const panel = nodes.investigation;
+  panel.replaceChildren();
+  panel.scrollTop = 0;
+  nodes.position.textContent = mode === "original"
+    ? `Position ${number.format(positions.get(selected))}`
+    : `#${number.format(positions.get(selected))} → ${selectedRank()}`;
+  const title = element("div", undefined, "case-title");
+  title.append(element("h3", description(record)), element("span", selected, "numeric"));
+  const snapshot = element("div", undefined, "snapshot");
+  const entered = `Entered by ${data.user} · ${data.entered}`;
+  const dated = `Posting date ${data.posting_date} · Entry delay ${data.entry_delay_days} days`;
+  snapshot.append(element("p", entered, "sub"), element("p", dated, "sub"),
+    element("p", record.evidence["EV-0"].flagged_by_jet_rules.join(" · "), "numeric"));
+  panel.append(title, snapshot);
+
+  const dossier = section(panel, "01", "Starting record");
+  dossier.append(evidenceBlock(record, "EV-0", "Open journal entry and rule flags"));
+
+  const calls = section(panel, "02", `Investigator · ${record.tools.length} recorded tool calls`);
+  const shown = new Set(["EV-0"]);
+  for (const tool of record.tools) {
+    calls.append(evidenceBlock(record, tool.evidence_id, questions[tool.tool] || tool.tool, tool));
+    shown.add(tool.evidence_id);
+  }
+  for (const id of Object.keys(record.evidence)) {
+    if (!shown.has(id)) calls.append(evidenceBlock(record, id, "Open recorded evidence"));
+  }
+
+  const assessment = section(panel, "03", "Recorded finding");
+  const links = element("div", undefined, "trace-links");
+  const related = record.tools.find(tool => tool.tool === "related_entries");
+  if (related) {
+    const linked = element("button", "Inspect linked entry", "control");
+    linked.addEventListener("click", () => openEvidence(related.evidence_id));
+    links.append(linked);
+  }
+  const findingLink = element("button", "See recorded finding", "control");
+  findingLink.addEventListener("click", () => assessment.scrollIntoView({block: "start"}));
+  links.append(findingLink);
+  snapshot.after(links);
+  const verdict = element("div", undefined, "snapshot");
+  const finding = record.finding;
+  const confidence = typeof finding.confidence === "number" ? `${(finding.confidence * 100).toFixed(0)}%` : finding.confidence;
+  verdict.append(element("p", `${verdictText(record)} · ${confidence} verdict confidence`),
+    element("p", finding.reasoning || "No explanation recorded.", "explanation"));
+  if (record.clearance?.reviewed) {
+    const clearance = element("details");
+    clearance.append(element("summary", record.clearance.overturned ? "Clearance changed the verdict" : "Clearance kept the verdict"));
+    clearance.append(element("pre", JSON.stringify(record.clearance, null, 2)));
+    verdict.append(clearance);
+  }
+  verdict.append(element("p", "The recorded finding is available for auditor review.", "sub"));
+  const claimList = element("details");
+  claimList.append(element("summary", `Evidence cited (${(finding.claims || []).length})`));
+  const claimBody = element("div", undefined, "ev-body");
+  for (const claim of finding.claims || []) {
+    const button = element("button", `${claim.evidence_id} · ${claimText(claim)}`, "claim");
+    button.disabled = !record.evidence[claim.evidence_id];
+    button.addEventListener("click", () => openEvidence(claim.evidence_id, claim));
+    claimBody.append(element("div"));
+    claimBody.lastElementChild.append(button);
+  }
+  claimList.append(claimBody);
+  const showOutcome = element("button", "Reveal known outcome", "control");
+  showOutcome.type = "button";
+  const outcome = element("p", record.label ? `Benchmark label · Injected anomaly (M${record.marking})` :
+    "Benchmark label · Normal entry", "outcome");
+  outcome.hidden = true;
+  showOutcome.setAttribute("aria-expanded", "false");
+  showOutcome.addEventListener("click", () => {
+    outcome.hidden = !outcome.hidden;
+    showOutcome.textContent = outcome.hidden ? "Reveal known outcome" : "Hide known outcome";
+    showOutcome.setAttribute("aria-expanded", String(!outcome.hidden));
+  });
+  assessment.append(verdict, claimList, showOutcome, outcome);
+}
+
+function populateQueue(isRanked) {
+  const fragment = document.createDocumentFragment();
+  const order = isRanked ? ranked : idsInOrder;
+  order.forEach((id, index) => {
+    const row = rows.queue.get(id);
+    updateRow(id, row, isRanked);
+    fragment.append(row.button);
+    if (isRanked && cutoff !== null && index + 1 === cutoff) {
+      fragment.append(element("div", `Review budget cutoff · after sample rank ${number.format(cutoff)}`, "budget-line"));
+    }
+  });
+  nodes.queue.replaceChildren(fragment);
+}
+
+function updateControls() {
+  nodes["queue-mode"].textContent = mode === "original" ? "Original order" : mode === "ranked" ? "Ranked" : "Reordering";
+  nodes["queue-note"].textContent = mode === "original" ? "Replay to reveal the review order" : "Exception score · highest first";
+  nodes.replay.disabled = mode === "ranked";
+  nodes.jump.disabled = mode !== "ranked";
+  nodes.cutoff.disabled = mode !== "ranked" || cutoff === null;
+  nodes.spotlight.disabled = !spotlight || mode === "animating";
+}
+
+function showSpotlight() {
+  select(spotlight, "ledger");
+  scrollToRow("queue", spotlight);
+  const original = number.format(positions.get(spotlight));
+  announce(mode === "ranked" ? `Ledger position ${original} → review rank ${selectedRank()}` :
+    `This entry starts at ledger position ${original} of ${number.format(idsInOrder.length)}`);
+}
+
+function showQueueTop() {
+  const id = spotlight ?? ranked[0];
+  select(id, "ledger");
+  nodes.queue.scrollTop = 0;
+  const claim = summaryClaim(records.get(id));
+  if (claim) openEvidence(claim.evidence_id, claim);
+  announce(`Top of the review queue · ledger position ${number.format(positions.get(id))} → review rank ${selectedRank()}`);
+}
+
+function stopTour(label = "▶ Play walkthrough") {
+  if (tour) clearTimeout(tour.timer);
+  tour = null;
+  nodes.play.textContent = label;
+  nodes["tour-progress"].hidden = true;
+}
+
+function scheduleTour(delay) {
+  tour.deadline = performance.now() + delay;
+  tour.timer = setTimeout(advanceTour, delay);
+}
+
+function advanceTour() {
+  const {steps, step} = tour;
+  if (step === steps.length) {
+    stopTour("↻ Replay walkthrough");
+    return;
+  }
+  if (mode === "animating") {
+    scheduleTour(300);
+    return;
+  }
+  const {label, action, duration} = steps[step];
+  nodes["tour-progress"].textContent = `${step + 1} / ${steps.length} · ${label}`;
+  action();
+  tour.step += 1;
+  scheduleTour(duration);
+}
+
+function playTour() {
+  if (tour) {
+    if (tour.paused) {
+      tour.paused = false;
+      if (mode === "animating" && animation?.playState === "paused") replay();
+      nodes.play.textContent = "Pause walkthrough";
+      scheduleTour(tour.remaining);
+      announce("Walkthrough resumed");
+    } else {
+      tour.paused = true;
+      tour.remaining = Math.max(0, tour.deadline - performance.now());
+      clearTimeout(tour.timer);
+      if (mode === "animating" && animation?.playState !== "paused") replay();
+      nodes.play.textContent = "▶ Resume walkthrough";
+      announce("Walkthrough paused");
+    }
+    return;
+  }
+
+  reset();
+  const record = records.get(selected);
+  const linked = record.tools.find(tool => tool.tool === "related_entries");
+  const evidence = linked?.evidence_id ?? record.tools[0]?.evidence_id ?? "EV-0";
+  const steps = [
+    {label: "Flagged entry", duration: 3500, action: () => {
+      announce("Start with the entry and the rules that flagged it");
+    }},
+    {label: "Recorded evidence", duration: 5000, action: () => {
+      openEvidence(evidence);
+      announce(linked ? "Inspect the recorded linked-entry evidence" : "Inspect the recorded case evidence");
+    }},
+    ...(spotlight ? [{label: "Find an entry buried in the ledger", duration: 3500, action: showSpotlight}] : []),
+    {label: "Prioritize the queue", duration: 4200, action: replay},
+    {label: cutoff === null ? "Inspect a priority entry" : "Inspect the review cutoff", duration: 5500, action: () => {
+      const id = ranked[(cutoff ?? 1) - 1];
+      select(id, "ledger");
+      scrollToRow("queue", id);
+      const claim = summaryClaim(records.get(id));
+      if (claim) openEvidence(claim.evidence_id, claim);
+      announce(cutoff === null ? "Open the evidence behind the first ranked entry" :
+        `Open the evidence behind the last included entry · sample rank ${number.format(cutoff)}`);
+    }},
+    {label: "Top of the review queue", duration: 0, action: showQueueTop},
+  ];
+  tour = {steps, step: 0, paused: false};
+  nodes.play.textContent = "Pause walkthrough";
+  nodes["tour-progress"].hidden = false;
+  advanceTour();
+}
+
+function finishReplay() {
+  mode = "ranked";
+  frame = animation = null;
+  nodes.replay.textContent = "Replay complete";
+  updateControls();
+  nodes.position.textContent = `#${number.format(positions.get(selected))} → ${selectedRank()}`;
+  announce(`Selected · ${selectedRank()}`);
+  if (selected === spotlight) {
+    const claim = summaryClaim(records.get(selected));
+    if (claim) openEvidence(claim.evidence_id, claim);
+    announce(`Ledger position ${number.format(positions.get(selected))} → review rank ${selectedRank()}`);
+  }
+}
+
+function replay() {
+  if (mode === "ranked") return;
+  if (mode === "animating") {
+    const paused = animation.playState === "paused";
+    for (const motion of frame) paused ? motion.play() : motion.pause();
+    nodes.replay.textContent = paused ? "Pause" : "Resume replay";
+    announce(paused ? "Reordering by exception score" : "Replay paused");
+    return;
+  }
+  hidePreview();
+  const boundary = nodes.queue.getBoundingClientRect();
+  const before = new Map();
+  for (const button of nodes.queue.children) {
+    const top = button.getBoundingClientRect().top;
+    if (top >= boundary.bottom) break;
+    if (top >= boundary.top - button.offsetHeight) before.set(button, top);
+  }
+  mode = "animating";
+  populateQueue(true);
+  scrollToRow("queue", selected);
+  if (reduceMotion.matches) {
+    finishReplay();
+    return;
+  }
+  frame = [];
+  for (const button of nodes.queue.querySelectorAll(".row")) {
+    const rect = button.getBoundingClientRect();
+    if (rect.top >= boundary.bottom) break;
+    if (rect.bottom <= boundary.top) continue;
+    const was = before.get(button);
+    const offset = was === undefined ? (frame.length % 2 === 0 ? -18 : 18) : was - rect.top;
+    frame.push(button.animate(
+      [{transform: `translateY(${offset}px)`, opacity: was === undefined ? .22 : 1}, {transform: "none", opacity: 1}],
+      {duration: 1350 + frame.length * 35, easing: "cubic-bezier(.18,.7,.18,1)"},
+    ));
+  }
+  animation = frame.at(-1);
+  if (!animation) { finishReplay(); return; }
+  nodes.replay.textContent = "Pause";
+  updateControls();
+  announce("Reordering by exception score");
+  animation.finished.then(finishReplay, () => {});
+}
+
+function reset(id = intro) {
+  if (frame) for (const motion of frame) motion.cancel();
+  frame = animation = null;
+  mode = "original";
+  nodes.replay.textContent = "Replay prioritization";
+  populateQueue(false);
+  select(id);
+  scrollToRow("ledger", id);
+  scrollToRow("queue", id);
+  updateControls();
+  announce("Original ledger order");
+}
+
+async function loadRun(index) {
+  stopTour();
+  nodes.run.disabled = true;
+  for (const control of [nodes.play, nodes.replay, nodes.reset, nodes.jump, nodes.cutoff, nodes.spotlight]) control.disabled = true;
+  if (frame) for (const motion of frame) motion.cancel();
+  hidePreview();
+  announce("Opening recorded run");
+  const run = manifest[index];
+  try {
+    const source = Uint8Array.from(atob(run.data), ch => ch.charCodeAt(0));
+    const decoded = new Blob([source]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const payload = JSON.parse(await new Response(decoded).text());
+    ({ranked, cutoff, intro} = payload);
+    const {cases, budget, population} = payload;
+    records = new Map(cases.map(record => [record.id, record]));
+    ranks = new Map(ranked.map((id, i) => [id, i + 1]));
+    positions = new Map(cases.map(({id}, i) => [id, i + 1]));
+    idsInOrder = cases.map(record => record.id);
+    spotlight = ranked.slice(0, 10)
+      .filter(id => positions.get(id) > Math.max(10, cases.length / 2) && records.get(id).finding.verdict === "audit_exception")
+      .sort((a, b) => positions.get(b) - positions.get(a))[0];
+    selected = records.has(selected) ? selected : intro;
+    rows.ledger.clear();
+    rows.queue.clear();
+    const ledger = document.createDocumentFragment();
+    for (const id of idsInOrder) {
+      const left = buildRow(id, false);
+      rows.ledger.set(id, left);
+      rows.queue.set(id, buildRow(id, true));
+      updateRow(id, left, false);
+      ledger.append(left.button);
+    }
+    nodes.ledger.replaceChildren(ledger);
+    nodes["case-count"].textContent = `${number.format(cases.length)} ${cutoff === null ? "in subset" : "sampled"}`;
+    nodes["budget-note"].textContent = cutoff === null
+      ? "Partial coverage · review budget available on full ledger B runs."
+      : `Budget: ${budget} per 1,000 flagged entries · ${number.format(cases.length)} sampled cases represent ${number.format(population)} candidates.`;
+    nodes["source-note"].textContent = "Recorded run source ⓘ";
+    nodes["source-note"].tabIndex = 0;
+    nodes["source-note"].title = run.source;
+    nodes.reset.disabled = false;
+    nodes.play.disabled = false;
+    reset(selected);
+  } catch (error) {
+    console.error(error);
+    announce("Replay data could not be opened. Use a current Chrome, Safari, or Firefox.");
+  } finally {
+    nodes.run.disabled = false;
+  }
+}
+const fullRuns = element("optgroup");
+fullRuns.label = "Full ledger B sample";
+const subsets = element("optgroup");
+subsets.label = "Saved subsets and pilots";
+const fullCount = Math.max(...manifest.map(run => run.count));
+manifest.forEach((run, index) => {
+  const option = element("option", `${run.name} (${number.format(run.count)})`);
+  option.value = index;
+  (run.count === fullCount ? fullRuns : subsets).append(option);
+});
+nodes.run.append(fullRuns, subsets);
+nodes.run.addEventListener("change", () => loadRun(Number(nodes.run.value)));
+nodes.play.addEventListener("click", playTour);
+nodes.spotlight.addEventListener("click", () => { stopTour(); showSpotlight(); });
+nodes.replay.addEventListener("click", () => { stopTour(); replay(); });
+nodes.reset.addEventListener("click", () => { stopTour(); reset(); });
+nodes.jump.addEventListener("click", () => scrollToRow("queue", selected));
+nodes.cutoff.addEventListener("click", () => {
+  stopTour();
+  select(ranked[cutoff - 1], "ledger");
+  scrollToRow("queue", selected);
+});
+nodes.queue.addEventListener("scroll", hidePreview, {passive: true});
+document.addEventListener("keydown", event => { if (event.key === "Escape") hidePreview(); });
+loadRun(0);
+}
+</script>
+</body>
+</html>
