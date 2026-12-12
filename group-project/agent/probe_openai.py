@@ -40,7 +40,7 @@ from probe import Ledger, PROMPTS, TOOLS, numbers_traceable, score, traceable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
-from apply import compose, load_bundle
+from apply import BUNDLES, compose, load_bundle
 import tools as harness_tools
 
 TIMING_RULES = {"J3_delayed_10_29d", "J3_very_delayed_gt29d", "J4_non_working_hours", "J4_weekend"}
@@ -543,6 +543,30 @@ def run_case(ledger, case, base_url, model, harness):
             "patches": list(harness["applied"]), "model": model}
 
 
+def completed_cases(out, ledger, model, patches):
+    """Resume only traces made with the same ledger, model, and harness settings."""
+    if not out.exists():
+        return set()
+    done = set()
+    with out.open() as handle:
+        for line_no, line in enumerate(handle, 1):
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            entry_id = record["entry_id"]
+            recorded_patches = record.get("patches")
+            if recorded_patches is None:
+                # Early Qwen2.5 traces recorded only the bundle name.
+                name = record.get("harness")
+                recorded_patches = BUNDLES.get(ALIASES.get(name, name))
+            if (not entry_id.startswith(f"JE-{ledger}-") or record.get("model") != model
+                    or recorded_patches != patches or record.get("no_think", False) != NO_THINK):
+                raise SystemExit(f"{out}:{line_no} uses a different ledger, model, patch list, or thinking mode; "
+                                 "use a new --out")
+            done.add(entry_id)
+    return done
+
+
 def run(args):
     harness = resolve_harness(args.harness, parse_patches(args.patches) if args.patches is not None else None)
     print(f"harness {harness['id']} applied={harness['applied']}", flush=True)
@@ -556,7 +580,7 @@ def run(args):
         cases = order["entry_id"].head(args.n).tolist()
     out = ROOT / args.out
     out.parent.mkdir(parents=True, exist_ok=True)
-    done = {json.loads(line)["entry_id"] for line in out.read_text().splitlines()} if out.exists() else set()
+    done = completed_cases(out, args.ledger, args.model, harness["applied"])
     todo = [case for case in cases if case not in done]
     lock = threading.Lock()
 

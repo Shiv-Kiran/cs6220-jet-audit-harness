@@ -113,12 +113,14 @@ def run(args):
     import export_sft
     export_sft.init(args.ledger)
     system = system_prompt(args.system_file)
+    system_hash = sha(system)
     out = ROOT / args.out
     out.parent.mkdir(parents=True, exist_ok=True)
     saved = [json.loads(line) for line in out.read_text().splitlines() if line.strip()] if out.exists() else []
     for record in saved:
-        if record["model"] != args.model or record["system_sha256"] != sha(system):
-            raise SystemExit(f"{out} was made with {record['model']} or another system prompt; use a new --out")
+        if (record["ledger"] != args.ledger or record["model"] != args.model
+                or record["system_sha256"] != system_hash or record["sampling"] != SAMPLING):
+            raise SystemExit(f"{out} uses a different ledger, model, system prompt, or sampling settings; use a new --out")
     done = {record["entry_id"] for record in saved}
     todo = [case for case in case_order(args.ledger, args.limit) if case not in done]
     print(f"{args.model} on {args.ledger}: {len(todo)} to run, {len(done)} done", flush=True)
@@ -140,7 +142,7 @@ def run(args):
         ps = [sample["p"] for sample in samples if sample["p"] is not None]
         record = {"entry_id": case, "ledger": args.ledger, "model": args.model,
                   "score": sum(ps) / len(ps) if ps else None, "parsed": len(ps), "samples": samples,
-                  "dossier_sha256": sha(dossier), "system_sha256": sha(system), "sampling": SAMPLING,
+                  "dossier_sha256": sha(dossier), "system_sha256": system_hash, "sampling": SAMPLING,
                   "seed": seed, "usage": resp.get("usage", {}), "latency_s": round(time.time() - started, 2)}
         with lock, out.open("a") as handle:
             handle.write(json.dumps(record) + "\n")
