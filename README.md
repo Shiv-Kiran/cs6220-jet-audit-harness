@@ -1,4 +1,4 @@
-# CS 6220 Group 12 — Risk-Aware Self-Evolving LLM Agents for Journal-Entry Testing
+# CS 6220 Group 12 — Risk-Aware Self-Evolving LLM Agents for Journal-Entry Testing:
 
 **CS 6220 Big Data Systems and Analytics, Fall 2026**  
 **Final Report:** [Group12.FinalReport.pdf](Group12.FinalReport.pdf) ([LaTeX source](final-report/Group12.FinalReport.tex))  
