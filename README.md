@@ -15,6 +15,7 @@ On the untouched test ledger `D` (2,003 sampled cases representing 24,454 JET ca
 | Path | Role | Size (repo code) |
 |---|---|---|
 | [Group12.FinalReport.pdf](Group12.FinalReport.pdf) & [final-report/](final-report/Group12.FinalReport.tex) | Final report PDF, LaTeX source, and figures | — |
+| [presentations/](presentations/) | Demo and Workshop decks (`Group12_Demo.{pptx,pdf}`, `Group12_Workshop.{pptx,pdf}`) | — |
 | [AUDITOR_DEMO.html](AUDITOR_DEMO.html) & [auditor-demo/](auditor-demo/build.py) | Offline auditor dashboard replay + HTML build script (`build.py`, `template.html`) | 2 files, 872 lines |
 | [group-project/data/](group-project/data/README.md) | Ledgers `A`–`D` (`runtime/`, `cases/`, `heldout/`), raw Zenodo generator notebook, `manifest.json` | — |
 | [group-project/scripts/](group-project/scripts/generate_ledger.py) | Deterministic ledger generation and leak-closed dataset preparation | 2 files, 449 lines |
@@ -190,9 +191,9 @@ See [group-project/REPLICATE_ON_OTHER_MODELS.md](group-project/REPLICATE_ON_OTHE
 ## 12. Presentations, Team, License, and Citations
 
 - **Presentations:**
-  - **Demo:** [Audit Agent Demo v1.pptx](https://gtvault-my.sharepoint.com/:p:/g/personal/hshahzad31_gatech_edu/IQCBqBOVC4twRbNM0jpHfpeXAfz-nvlqP5DjLsmwFMPuOU8?wdExp=TEAMS-TREATMENT&web=1&clickparams=eyJBcHBOYW1lIjoiVGVhbXMtV2ViIiwiQXBwVmVyc2lvbiI6IjE0MTUvMjYxMDE1MTUyMTYifQ%3D%3D&isSPOFile=1&xsdata=MDV8MDJ8fDhhMDdhM2RiYTAzMzQ5NGQ0ZjZkMDhkZjUwZTExOWExfDQ4MjE5OGJiYWU3YjRiMjU4YjdhNmQ3ZjMyZmFhMDgzfDB8MHw2MzkzMTg1OTk4Mzc3NjU0ODV8VW5rbm93bnxWR1ZoYlhOVFpXTjFjbWwwZVZObGNuWnBZMlY4ZXlKRFFTSTZJbFJsWVcxelgwRlVVRk5sY25acFkyVmZVMUJQVEU5R0lpd2lWaUk2SWpBdU1DNHdNREF3SWl3aVVDSTZJbGRwYmpNeUlpd2lRVTRpT2lKUGRHaGxjaUlzSWxkVUlqb3hNWDA9fDF8TDJOb1lYUnpMekU1T2pCaVl6VXpaV00zTjJObE5EUTNOVGhpWTJNeE1EWXpPR0ZsTW1Sak5EUmxRSFJvY21WaFpDNTJNaTl0WlhOellXZGxjeTh4TnprMk1qWXpNVGd6TWpJMXxiNjQwMmZmMGE3YzU0MDM4NGY2ZDA4ZGY1MGUxMTlhMXwzYTE3ZDUxN2RlODY0MGNmYTFiOTkxZDI2NDg3MTY2Yw%3D%3D&sdata=YjVMckdzNFAyQ1I2b1BIaitJaVpXMTgxbTU1YlRHZDV3dkhFSGtqdXBYYz0%3D&ovuser=482198bb-ae7b-4b25-8b7a-6d7f32faa083%2Csbagathi3%40gatech.edu)
-  - **Workshop:** [Workshop Presentation](https://gtvault-my.sharepoint.com/:p:/g/personal/hshahzad31_gatech_edu/IQDnthKim6O1R78WOP-b0Dc5AUsbtDpgwM7ZIZiOz4Gxm8Y?wdExp=TEAMS-TREATMENT&web=1&isSPOFile=1&ovuser=482198bb-ae7b-4b25-8b7a-6d7f32faa083%2Csbagathi3%40gatech.edu&clickparams=eyJBcHBOYW1lIjoiVGVhbXMtV2ViIiwiQXBwVmVyc2lvbiI6IjE0MTUvMjYxMDE1MTUyMTYifQ%3D%3D&isSPOFile=1&xsdata=MDV8MDJ8fDhhMDdhM2RiYTAzMzQ5NGQ0ZjZkMDhkZjUwZTExOWExfDQ4MjE5OGJiYWU3YjRiMjU4YjdhNmQ3ZjMyZmFhMDgzfDB8MHw2MzkzMTg1OTk4Mzc3NjU0ODV8VW5rbm93bnxWR1ZoYlhOVFpXTjFjbWwwZVZObGNuWnBZMlY4ZXlKRFFTSTZJbFJsWVcxelgwRlVVRk5sY25acFkyVmZVMUJQVEU5R0lpd2lWaUk2SWpBdU1DNHdNREF3SWl3aVVDSTZJbGRwYmpNeUlpd2lRVTRpT2lKUGRHaGxjaUlzSWxkVUlqb3hNWDA9fDF8TDJOb1lYUnpMekU1T2pCaVl6VXpaV00zTjJObE5EUTNOVGhpWTJNeE1EWXpPR0ZsTW1Sak5EUmxRSFJvY21WaFpDNTJNaTl0WlhOellXZGxjeTh4TnprMk1qWXpNVGd6TWpJMXxiNjQwMmZmMGE3YzU0MDM4NGY2ZDA4ZGY1MGUxMTlhMXwzYTE3ZDUxN2RlODY0MGNmYTFiOTkxZDI2NDg3MTY2Yw%3D%3D&sdata=ZmF6U3FZYW1pZldVeFBQU1VzUURzNllFMzRnV294RnZVL1VsZGtoSkxFST0%3D&ovuser=482198bb-ae7b-4b25-8b7a-6d7f32faa083%2Csbagathi3%40gatech.edu)
-- **Team (CS 6220 Group 12):** Hunain, Yuxuan, Shiv Kiran, Freya Wang.
+  - **Demo:** [Group12_Demo.pptx](presentations/Group12_Demo.pptx) ([PDF](presentations/Group12_Demo.pdf))
+  - **Workshop:** [Group12_Workshop.pptx](presentations/Group12_Workshop.pptx) ([PDF](presentations/Group12_Workshop.pdf))
+- **Team (CS 6220 Group 12):** Hunain Shahzad, Yuxuan Liu, Shiv Kiran Bagathi, Freya Wang.
 - **License:** Benchmark data from the DIB General Ledger dataset is licensed under **CC BY 4.0**. Project code is provided for CS 6220 academic use; upstream dependencies follow their respective open-source licenses (Table in §5).
 - **Citations:**
   - Gronewald, J., Stephan, S., Rombach, A. M., & Fettke, P. (2026). *Generating synthetic journal entries for audit analytics: Method and dataset*. Data in Brief, 69:113257. <https://doi.org/10.5281/zenodo.22014653>
